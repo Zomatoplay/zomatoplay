@@ -429,7 +429,17 @@ export function FilePhotoButton({
 /** The private bucket. Nothing in it is reachable without a signed URL. */
 const KYC_BUCKET = "kyc-documents";
 
-export class UploadError extends Error {}
+/** A failed upload, with what the case records about it. */
+export class UploadError extends Error {
+  constructor(
+    message: string,
+    readonly stage: "prepare" | "put" | "timeout" = "put",
+    readonly httpStatus = 0,
+    readonly reference: string | null = null,
+  ) {
+    super(message);
+  }
+}
 
 /**
  * Uploads one captured file and returns its object key. Resolves only once the
@@ -518,7 +528,13 @@ async function uploadToS3(
     byteSize: image.blob.size,
   });
   if (!target.ok || !target.url || !target.key) {
-    throw new UploadError(target.message ?? "Could not prepare the upload. Try again.");
+    const report = await reportKycUploadProblemAction({ kind, stage: "prepare" }).catch(() => null);
+    throw new UploadError(
+      target.message ?? "Could not prepare the upload. Try again.",
+      "prepare",
+      0,
+      report?.reference ?? null,
+    );
   }
 
   const outcome = await new Promise<{ status: number; timedOut?: boolean }>((resolve) => {
@@ -547,11 +563,11 @@ async function uploadToS3(
       stage: outcome.timedOut ? "timeout" : "put",
       httpStatus: outcome.status,
     }).catch(() => null);
-    const reference = report?.reference ? ` Reference: ${report.reference}` : "";
     throw new UploadError(
-      outcome.timedOut
-        ? `The upload timed out. Try again, or remove the photo and submit without it.${reference}`
-        : `Your photo couldn't be uploaded. Try again, or remove the photo and submit without it.${reference}`,
+      outcome.timedOut ? "The upload timed out." : "The photo could not be uploaded.",
+      outcome.timedOut ? "timeout" : "put",
+      outcome.status,
+      report?.reference ?? null,
     );
   }
   onProgress?.(1);

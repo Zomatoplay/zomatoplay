@@ -512,3 +512,39 @@ Every line should say PASS. A failed `CORS preflight` line is exactly the
 "upload failed — check your connection" error customers see; fix the CORS rule
 and re-run. Customer-side upload failures are also recorded in Admin → System
 logs as `kyc.upload.failed` with the reference shown to the customer.
+
+## Release: depth-based VIP commission, KYC photo outcomes, notifications
+
+**Migration 0029 — additive.** Adds `kyc_submissions.photo_uploads` (nullable
+jsonb; existing cases stay null and the CRM says "not recorded") and sets the
+**default** of the referral notification category to on (a customer's own
+choice is untouched). No commission, balance, deposit, withdrawal or
+investment row is changed. On EC2:
+
+```bash
+npm run db:verify
+npm run db:migrate
+```
+
+### Referral commission is now by depth — check the rates once
+
+From this deploy, a new allocation pays its investor's referrers by depth:
+VIP 1 (direct) 8%, VIP 2 5%, VIP 3 2% of the allocation, pending and released
+on the existing schedule. Commission already recorded keeps its amount. The
+rates show in Admin → Settings → Referrals; until someone saves them they are
+8 / 5 / 2. Saving the settings form stores them explicitly. Account-level VIP
+promotion has stopped.
+
+### Profile photos are served from the app
+
+Photos now load from `/api/avatar` on the site's own origin, read from S3 by
+the instance role (`s3:GetObject` on `avatars/*`, already in §2's policy). If
+a photo still does not show after a refresh, Admin → System logs has a
+`profile.avatar.read_failed` row with the S3 error.
+
+### KYC photos that fail to upload
+
+A submission is recorded even when a photo does not reach S3; the case shows
+*Photo uploads → Not stored — upload failed* with the reason and attempts.
+Many such cases at once mean the bucket path is broken: run
+`npm run kyc:s3-check -- --origin https://zomatoplay.com` (above).

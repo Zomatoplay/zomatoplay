@@ -4,6 +4,45 @@ Factual record of development on Zomato Play (formerly Nanotron). Newest first.
 
 ---
 
+## 2026-10-05 (Depth-based VIP commission, KYC photo outcomes, notifications, DOB, profile photo)
+
+Migration `0029`, additive (`kyc_submissions.photo_uploads`, nullable; the
+referral notification category defaults to on).
+
+- **Referral commission by depth.** VIP 1 / 2 / 3 are the investor's distance
+  from the referrer (direct, second, third level), paid 8% / 5% / 2% of the
+  allocation, admin-editable in Settings → Referrals
+  (`platform_settings.referrals.depthRatesPercent`, validated on save). The
+  accrual reads the rates inside the allocation's transaction; the customer
+  referral page and the CRM referrals page show the same three numbers.
+  Account-level rates and VIP promotion by referral count/volume are no longer
+  used. Existing commission entries are untouched.
+- **KYC photos required; a storage failure never loses the submission.**
+  Document photo and live photo are required on the form; each upload retries
+  once and, if it still fails, the submission is recorded anyway with what
+  happened (`photo_uploads`: stored / failed with reason and attempts /
+  not provided). The customer sees "submitted"; the reviewer sees a *Photo
+  uploads* card in the KYC queue and on the user's page, plus flags.
+- **Document types:** all five types were already consistent in the form,
+  server, database and CRM; the "not accepted for this jurisdiction" text was
+  an operator rejection preset, now removed. The CRM list shows proper type
+  labels (PAN, Aadhaar…).
+- **Date of birth:** typed as DD/MM/YYYY (slashes added automatically) or
+  picked from the device calendar, which opens 25 years back; same 18+ /
+  no-future / real-date rules on the form and the server.
+- **Profile photo after refresh:** served from `/api/avatar` (read from S3
+  server-side for the signed-in account) instead of a presigned S3 link the
+  browser loaded directly.
+- **In-app notifications** for real events: deposits, withdrawals, withdrawal
+  password, KYC, sign-in and security changes, referral joined, commission
+  earned and credited — written in each event's own transaction.
+- **Install prompt:** reminders return after 7, 14, then 30 days instead of
+  stopping after three dismissals; an uninstalled app becomes eligible again.
+- **CRM user page → KYC tab** showed "No verification submitted" for every
+  account: the page never provided its KYC cases. It now does (only to
+  operators with `kyc: view`), with the same case panel as the queue. The
+  account-level "VIP" badge and users-list column are removed (VIP is depth).
+
 ## 2026-10-04 (Compact KYC, deposit and profile screens; validated KYC details; per-agent access codes)
 
 Migration `0028`, additive (`admin_agents.access_code_hash`, nullable).

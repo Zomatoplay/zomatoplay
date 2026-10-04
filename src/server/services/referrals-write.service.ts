@@ -8,7 +8,10 @@ import { getDb, type Tx } from "@/db";
 
 import { applyLedgerEntry, ensureWallet } from "../repositories/wallet.repository";
 import { resilientRead } from "../database";
-import { businessMidnightUtc } from "@/lib/business-time";
+import { businessMidnightUtc, formatBusinessDateTime } from "@/lib/business-time";
+import { REFERRAL_DEPTHS, resolveReferralDepthRates } from "@/lib/referral-rates";
+import { formatUsdt } from "@/lib/currency";
+import { notifyUser } from "./notify";
 import { mutate, newId, withReason, SYSTEM_ACTOR, type Actor } from "../write";
 
 /**
@@ -34,14 +37,14 @@ import { mutate, newId, withReason, SYSTEM_ACTOR, type Actor } from "../write";
  * --------------------------------
  * Every number here comes from somewhere that already existed:
  *
- * - the rate is `vip_levels.tier1/tier2_commission_percent`, looked up against
- *   the **beneficiary's** current level — which is what the VIP card promises
- *   ("higher levels earn a larger share of your team's allocations");
+ * - the rate is set by referral DEPTH (client decision, 2026-10): the person
+ *   who invested is VIP 1 to whoever referred them, VIP 2 to that person's
+ *   referrer and VIP 3 one further — `platform_settings.referrals.
+ *   depthRatesPercent`, 8 / 5 / 2 at launch (`@/lib/referral-rates`). It does
+ *   not depend on anybody's account level or on how many people they referred;
+ *   the account-level `vip_levels` rates and promotion are no longer used here;
  * - the base is the allocation amount, which is what `referralSteps` says;
- *   and the schema comment on `commission_entries` says in as many words that
- *   a real referral service writes these "when an allocation settles";
- * - two tiers, because the VIP table defines two and the `tier` column is a
- *   `smallint` holding 1 or 2. There is no third tier to walk to.
+ * - three levels, never a walk further: the `tier` column records the depth.
  *
  * WHAT IS DELIBERATELY NOT DONE HERE: NO MONEY MOVES
  * --------------------------------------------------
@@ -70,18 +73,8 @@ import { mutate, newId, withReason, SYSTEM_ACTOR, type Actor } from "../write";
  * that cross this boundary are `Decimal`, bound through `numericValue()`.
  */
 
-/**
- * The ceiling on how far up the chain a commission can reach.
- *
- * The *operator's* setting (`platform_settings.referrals.maxTiers`) decides how
- * far it actually reaches; this is the hard bound, and it exists because the VIP
- * table defines exactly two commission columns. A `maxTiers` of 3 would have no
- * rate to apply, so it is clamped rather than trusted.
- */
-const MAX_TIER = 2;
-
 export interface CommissionAccrual {
-  tier: 1 | 2;
+  tier: 1 | 2 | 3;
   beneficiaryUserId: string;
   commissionEntryId: string;
 }
@@ -136,10 +129,10 @@ export async function accrueReferralCommission(
   const programmeEnabled = settings?.referrals?.programmeEnabled ?? true;
   if (!programmeEnabled) return accruals;
 
-  const maxTier = Math.min(
-    Math.max(Math.trunc(settings?.referrals?.maxTiers ?? MAX_TIER), 1),
-    MAX_TIER,
-  );
+  // Read here, in the allocation's transaction, so the entry is priced at the
+  // rates in force at this instant. An operator's later change reaches only
+  // later allocations; an accrued entry keeps the amount written below.
+  const depthRates = resolveReferralDepthRates(settings?.referrals?.depthRatesPercent);
 
   /*
    * WHEN THIS COMMISSION BECOMES PAYABLE, DECIDED ONCE, HERE.
@@ -166,15 +159,22 @@ export async function accrueReferralCommission(
   );
   const releaseAt = businessMidnightUtc(request.now, Math.max(delayDays, 1));
 
-  // The direct edge first, then that person's own direct edge. Two lookups,
-  // bounded — never a loop over a chain a cycle could make infinite.
+  // The direct edge first, then each referrer's own direct edge. At most
+  // three lookups — never a loop over a chain a cycle could make infinite.
   let childUserId = request.investorUserId;
+  // A referral cycle (A→B→A) must not pay one person twice for one allocation.
+  const paid = new Set<string>([request.investorUserId]);
 
-  for (let tier = 1; tier <= maxTier; tier += 1) {
+  for (let tier = 1; tier <= REFERRAL_DEPTHS; tier += 1) {
     const edge = await findDirectReferrer(tx, childUserId);
-    if (!edge) break;
+    if (!edge || paid.has(edge.referrerUserId)) break;
+    paid.add(edge.referrerUserId);
+    // Walk one level up for the next depth, whatever this one pays.
+    childUserId = edge.referrerUserId;
 
-    const percent = tier === 1 ? edge.tier1Percent : edge.tier2Percent;
+    const percent = depthRates[tier - 1];
+    // An operator set this depth to 0%: no entry, but deeper levels still pay.
+    if (!(percent > 0)) continue;
 
     /*
      * The commission, computed by Postgres and rounded to the column's scale.
@@ -190,7 +190,7 @@ export async function accrueReferralCommission(
     const amountSql = sql`round(${numericValue(request.amount)} * ${String(percent)}::numeric / 100, 8)`;
 
     const commissionEntryId = newId("com", request.now);
-    await tx.insert(t.commissionEntries).values({
+    const [written] = await tx.insert(t.commissionEntries).values({
       id: commissionEntryId,
       beneficiaryUserId: edge.referrerUserId,
       sourceUserId: request.investorUserId,
@@ -205,6 +205,15 @@ export async function accrueReferralCommission(
       status: "pending",
       // The schedule this entry was accrued under, not a rule re-derived later.
       releaseAt,
+    }).returning({ amountUsdt: t.commissionEntries.amountUsdt });
+
+    // Display only: the stored amount, read back as a number for the sentence.
+    await notifyUser(tx, {
+      userId: edge.referrerUserId,
+      category: "referral",
+      title: "Referral commission earned",
+      body: `Your VIP ${tier} invested in a plan. ${formatUsdt(written?.amountUsdt ?? 0)} commission (${percent}%) is pending and will be credited on ${formatBusinessDateTime(releaseAt)}.`,
+      now: request.now,
     });
 
     /*
@@ -222,11 +231,10 @@ export async function accrueReferralCommission(
     /*
      * The direct edge is the only one with a `referrals` row to update.
      *
-     * A tier-2 beneficiary has no row pointing at this investor — the table
-     * stores the direct edge, which is why `referral_accounts` carries
-     * `indirect_referrals` separately. So tier 2 moves the aggregates and the
-     * ledger and nothing else, which is exactly what the CRM's referral screen
-     * expects to read.
+     * A VIP 2 or VIP 3 beneficiary has no row pointing at this investor — the
+     * table stores the direct edge, which is why `referral_accounts` carries
+     * `indirect_referrals` separately. So depths 2 and 3 move the aggregates
+     * and the ledger and nothing else.
      */
     const becameActive = tier === 1 && edge.referralStatus !== "active";
     if (tier === 1) {
@@ -269,30 +277,14 @@ export async function accrueReferralCommission(
         },
       });
 
-    /*
-     * Promotion, immediately after the numbers it depends on have moved.
-     *
-     * `active_referrals` and `team_volume_usdt` are the two VIP requirements,
-     * and until this transaction existed neither ever changed — so nobody could
-     * be promoted and `nextLevelProgress` on the referral screen was a bar that
-     * could only ever read 0%. Now that they move, something has to act on them
-     * or the screen promises a level the account can never reach.
-     *
-     * Deliberately *after* the commission above, so this allocation pays at the
-     * rate the beneficiary held when it was made and the new rate applies to
-     * the next one. Promoting first would retroactively reprice the allocation
-     * that caused the promotion.
-     */
-    await promoteVipLevel(tx, edge.referrerUserId, request.now);
+    // No account-level promotion: VIP is depth, never earned by referral
+    // counts (client decision, 2026-10).
 
     accruals.push({
-      tier: tier as 1 | 2,
+      tier: tier as 1 | 2 | 3,
       beneficiaryUserId: edge.referrerUserId,
       commissionEntryId,
     });
-
-    // Walk one level up for the next tier.
-    childUserId = edge.referrerUserId;
   }
 
   return accruals;
@@ -302,16 +294,10 @@ interface DirectEdge {
   referralId: string;
   referralStatus: string;
   referrerUserId: string;
-  tier1Percent: number;
-  tier2Percent: number;
 }
 
 /**
- * Who directly introduced this account, and at what rates they currently earn.
- *
- * One statement, joining the referrer and their VIP level, because a round trip
- * to this database costs ~200ms and three statements here would be three of
- * them inside a transaction holding a connection (CLAUDE.md §16.1a item 2).
+ * Who directly introduced this account.
  *
  * `for update`, and specifically `of` the `referrals` row alone. The status
  * read here decides whether `active_referrals` is incremented, so two
@@ -319,10 +305,6 @@ interface DirectEdge {
  * and both count — a check-then-act race of exactly the kind CLAUDE.md §17.5
  * refuses everywhere else. Locking the edge serialises them, and the second
  * transaction reads the committed `active`.
- *
- * `of` matters as much as the lock: without it Postgres would also lock the
- * joined `vip_levels` row, which is one shared configuration row per level and
- * would serialise every allocation on the platform behind it.
  */
 async function findDirectReferrer(
   tx: Tx,
@@ -333,94 +315,13 @@ async function findDirectReferrer(
       referralId: t.referrals.id,
       referralStatus: t.referrals.status,
       referrerUserId: t.referrals.referrerUserId,
-      tier1Percent: t.vipLevels.tier1CommissionPercent,
-      tier2Percent: t.vipLevels.tier2CommissionPercent,
     })
     .from(t.referrals)
-    .innerJoin(t.users, eq(t.users.id, t.referrals.referrerUserId))
-    .innerJoin(t.vipLevels, eq(t.vipLevels.id, t.users.vipLevel))
     .where(eq(t.referrals.referredUserId, referredUserId))
     .limit(1)
     .for("update", { of: t.referrals });
 
   return row ?? null;
-}
-
-/**
- * Moves an account up to the highest VIP level it now qualifies for.
- *
- * THE RULE IS READ, NOT INVENTED
- * ------------------------------
- * `vip_levels` carries `required_active_referrals` and
- * `required_team_volume_usdt` per level, and the referral screen already
- * computes progress as the *lesser* of the two ratios — which is to say both
- * requirements must be met. This applies exactly that test, walking the levels
- * in `sort_order` and taking the highest one satisfied.
- *
- * PROMOTION ONLY, NEVER DEMOTION
- * ------------------------------
- * Nothing here can lower a level, and that is deliberate rather than
- * unfinished. A level is a rate somebody has been earning at; taking it away
- * because a referral went quiet would reprice a relationship after the fact,
- * and no rule anywhere in this codebase or its configuration defines when that
- * should happen. If demotion is ever wanted it needs its own decision, its own
- * audit entry and its own notice to the person — not a side effect of somebody
- * else's allocation.
- *
- * The `UPDATE` is guarded on the level it read, so two allocations landing
- * together cannot promote twice or fight over the result.
- */
-async function promoteVipLevel(
-  tx: Tx,
-  userId: string,
-  now: Date,
-): Promise<void> {
-  const [account] = await tx
-    .select({
-      vipLevel: t.users.vipLevel,
-      activeReferrals: t.referralAccounts.activeReferrals,
-      teamVolumeUsdt: t.referralAccounts.teamVolumeUsdt,
-    })
-    .from(t.users)
-    .innerJoin(t.referralAccounts, eq(t.referralAccounts.userId, t.users.id))
-    .where(eq(t.users.id, userId))
-    .limit(1);
-
-  if (!account) return;
-
-  const levels = await tx
-    .select({
-      id: t.vipLevels.id,
-      requiredActiveReferrals: t.vipLevels.requiredActiveReferrals,
-      requiredTeamVolumeUsdt: t.vipLevels.requiredTeamVolumeUsdt,
-    })
-    .from(t.vipLevels)
-    .orderBy(asc(t.vipLevels.sortOrder));
-
-  const currentIndex = levels.findIndex((level) => level.id === account.vipLevel);
-  let earned = account.vipLevel;
-
-  // Walk up from where they are. Starting at the bottom could only ever
-  // reproduce the same answer, and starting above them is what makes this
-  // promotion-only by construction rather than by a comparison afterwards.
-  for (let i = Math.max(currentIndex, 0) + 1; i < levels.length; i += 1) {
-    const level = levels[i];
-    const meetsReferrals =
-      account.activeReferrals >= level.requiredActiveReferrals;
-    const meetsVolume = account.teamVolumeUsdt >= level.requiredTeamVolumeUsdt;
-    // Both, not either — the same test the progress bar shows.
-    if (!meetsReferrals || !meetsVolume) break;
-    earned = level.id;
-  }
-
-  if (earned === account.vipLevel) return;
-
-  await tx
-    .update(t.users)
-    .set({ vipLevel: earned, updatedAt: now })
-    // Re-asserted, so a concurrent allocation cannot promote the same account
-    // twice or overwrite a higher level with a lower one.
-    .where(and(eq(t.users.id, userId), eq(t.users.vipLevel, account.vipLevel)));
 }
 
 /* -------------------------------------------------------------------------- */
@@ -499,7 +400,7 @@ export async function releaseCommission(
       userId: entry.beneficiaryUserId,
       type: "referral",
       amount,
-      description: `Referral commission · tier ${entry.tier} · ${entry.sourceUserName}`,
+      description: `Referral commission · VIP ${entry.tier} · ${entry.sourceUserName}`,
       reference: entry.id,
       occurredAt: now,
       buckets: { totalProfit: amount },
@@ -521,6 +422,13 @@ export async function releaseCommission(
     if (paid.length === 0) {
       throw new ReferralError("That commission was already paid by someone else.");
     }
+    await notifyUser(tx, {
+      userId: entry.beneficiaryUserId,
+      category: "referral",
+      title: "Referral commission credited",
+      body: `${formatUsdt(Number(amount))} referral commission has been added to your available balance.`,
+      now,
+    });
 
     /*
      * The aggregate follows the entry: pending falls, earned rises, by the same

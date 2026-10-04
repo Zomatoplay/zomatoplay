@@ -166,6 +166,18 @@ export async function findFinanceSettings(
   return row ?? null;
 }
 
+/** The stored referral depth rates, unvalidated — see `resolveReferralDepthRates`. */
+export async function findReferralDepthRates(db: Database): Promise<unknown> {
+  const [row] = await db
+    .select({
+      rates: sql<unknown>`${schema.platformSettings.referrals}->'depthRatesPercent'`,
+    })
+    .from(schema.platformSettings)
+    .where(eq(schema.platformSettings.id, "default"))
+    .limit(1);
+  return row?.rates ?? null;
+}
+
 export async function findSupportEmail(db: Database): Promise<string | null> {
   const [row] = await db
     .select({

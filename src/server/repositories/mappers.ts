@@ -5,6 +5,7 @@ import {
   unmatchedDepositReasonLabels,
   type UnmatchedDepositReason,
 } from "@/data/deposit-requests";
+import { resolveReferralDepthRates } from "@/lib/referral-rates";
 import type {
   AppNotification,
   BankAccount,
@@ -385,7 +386,7 @@ export function toCommissionEntry(entry: CommissionRow): CommissionEntry {
     referralName: entry.sourceUserName,
     date: iso(entry.createdAt),
     amount: entry.amountUsdt,
-    tier: entry.tier === 2 ? 2 : 1,
+    tier: entry.tier === 3 ? 3 : entry.tier === 2 ? 2 : 1,
     sourcePlan: entry.sourcePlanName,
   };
 }
@@ -615,6 +616,7 @@ export function toKycSubmission(
       createdAt: iso(note.createdAt),
     })),
     riskFlags: submission.riskFlags,
+    photoUploads: submission.photoUploads ?? null,
   };
 }
 
@@ -647,7 +649,7 @@ export function toAdminCommissionEntry(
     beneficiaryUserId: entry.beneficiaryUserId,
     beneficiaryName,
     sourceUserName: entry.sourceUserName,
-    tier: entry.tier === 2 ? 2 : 1,
+    tier: entry.tier === 3 ? 3 : entry.tier === 2 ? 2 : 1,
     amountUsdt: entry.amountUsdt,
     sourcePlanName: entry.sourcePlanName,
     createdAt: iso(entry.createdAt),
@@ -739,7 +741,10 @@ export function toPlatformSettings(row: SettingsRow): PlatformSettings {
     withdrawals: row.withdrawals,
     deposits: row.deposits,
     investments: row.investments,
-    referrals: row.referrals,
+    referrals: {
+      ...row.referrals,
+      depthRatesPercent: resolveReferralDepthRates(row.referrals?.depthRatesPercent),
+    },
     security: row.security,
   };
 }

@@ -13,6 +13,7 @@ import * as t from "@/db/schema";
 import { missingProfileFields } from "@/lib/profile";
 import { ensureWallet } from "@/server/repositories/wallet.repository";
 import { mutate, newId, SYSTEM_ACTOR } from "@/server/write";
+import { notifyUser } from "@/server/services/notify";
 
 import {
   formatIndianMobile,
@@ -555,6 +556,15 @@ async function createAccount(
         target: t.referralAccounts.userId,
         set: { directReferrals: sql`${t.referralAccounts.directReferrals} + 1` },
       });
+
+    // A real registration through their link — never a mere click.
+    await notifyUser(tx, {
+      userId: referrer.id,
+      category: "referral",
+      title: "New referral joined",
+      body: "Someone registered with your referral link and is now your VIP 1. You earn commission when they invest in a plan.",
+      now,
+    });
 
     /*
      * The second tier, counted at the moment it comes into existence. One

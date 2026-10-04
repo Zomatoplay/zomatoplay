@@ -3,8 +3,11 @@ import "server-only";
 import { and, eq, inArray } from "drizzle-orm";
 
 import * as t from "@/db/schema";
+import type { Tx } from "@/db";
+import type { KycPhotoUploads } from "@/types/admin";
 
 import { mutate, newId, withReason, type Actor } from "../write";
+import { notifyUser } from "./notify";
 import { kycFileRefusal } from "./kyc-policy";
 
 /**
@@ -59,10 +62,16 @@ export interface KycSubmissionRequest {
   documentType: (typeof t.kycDocumentTypeEnum.enumValues)[number];
   /** Already masked by the caller — the full number never reaches this layer. */
   documentNumberMasked: string;
-  /** The uploaded identity document, or null — uploads are optional. */
+  /** The verified identity document, or null when none reached storage. */
   document: KycUploadedDocument | null;
-  /** The live photo, or null — optional too. */
+  /** The verified live photo, or null. */
   selfie: KycUploadedDocument | null;
+  /**
+   * What happened to each photo — stored, failed (why, and the attempts) or
+   * not provided. A failed upload is recorded here and never refuses the
+   * submission. Omitted by callers that predate it.
+   */
+  photoUploads?: KycPhotoUploads | null;
 }
 
 /**
@@ -132,6 +141,8 @@ export async function submitKyc(
       );
 
     const submissionId = newId("kyc", now);
+    const documentFailed = request.photoUploads?.document.status === "failed";
+    const selfieFailed = request.photoUploads?.selfie.status === "failed";
 
     const documents: (typeof t.kycDocuments.$inferInsert)[] = [];
     if (request.document) {
@@ -195,9 +206,12 @@ export async function submitKyc(
       // files for a checked one.
       riskFlags: [
         LIVENESS_NOT_VERIFIED,
-        ...(request.document ? [] : ["no_document_uploaded"]),
-        ...(request.selfie ? [] : ["no_live_photo"]),
+        ...(request.document
+          ? []
+          : [documentFailed ? "document_upload_failed" : "no_document_uploaded"]),
+        ...(request.selfie ? [] : [selfieFailed ? "live_photo_upload_failed" : "no_live_photo"]),
       ],
+      photoUploads: request.photoUploads ?? null,
     });
 
     /*
@@ -211,12 +225,20 @@ export async function submitKyc(
       .update(t.users)
       .set({ kycStatus: "pending_review", updatedAt: now })
       .where(eq(t.users.id, request.userId));
+    await notifyKyc(tx, request.userId, now, "Verification submitted", "We received your identity verification. Our team reviews it by hand and the result will appear here.");
 
+    const failedPhotos = [
+      ...(documentFailed ? ["the document photo"] : []),
+      ...(selfieFailed ? ["the live photo"] : []),
+    ];
     audit({
       action: "kyc_note_added",
       target: { type: "kyc", id: submissionId, label: request.userId },
-      details:
-        documents.length === 0
+      details: failedPhotos.length > 0
+        ? `User submitted identity verification; ${failedPhotos.join(" and ")} did not ` +
+          "reach storage, so the declared details were recorded without " +
+          `${failedPhotos.length === 1 ? "it" : "them"}. Nothing has been verified yet.`
+        : documents.length === 0
           ? "User submitted identity verification with declared details and a " +
             "verified mobile number only — no document or live photo was " +
             "uploaded (both are optional). Nothing has been verified yet; " +
@@ -276,6 +298,7 @@ export async function approveKyc(
       .update(t.users)
       .set({ kycStatus: "verified", updatedAt: now })
       .where(eq(t.users.id, submission.userId));
+    await notifyKyc(tx, submission.userId, now, "Verification approved", "Your identity is verified. Investing and withdrawals are now available.");
 
     audit({
       action: "kyc_approved",
@@ -314,6 +337,7 @@ export async function rejectKyc(
       .update(t.users)
       .set({ kycStatus: "rejected", updatedAt: now })
       .where(eq(t.users.id, submission.userId));
+    await notifyKyc(tx, submission.userId, now, "Verification not approved", `Your identity verification was not approved. Reason: ${reason}`);
 
     audit({
       action: "kyc_rejected",
@@ -352,6 +376,7 @@ export async function requestKycResubmission(
       .update(t.users)
       .set({ kycStatus: "in_progress", updatedAt: now })
       .where(eq(t.users.id, submission.userId));
+    await notifyKyc(tx, submission.userId, now, "Verification needs attention", `Please submit your identity verification again. Reason: ${reason}`);
 
     audit({
       action: "kyc_resubmission_requested",
@@ -401,4 +426,14 @@ async function lock(
     .for("update");
   if (!submission) throw new KycError("That submission no longer exists.");
   return submission;
+}
+
+/**
+ * Identity verification updates. Essential: they decide whether the person can
+ * invest or withdraw, so the category switch does not silence them. The
+ * notification enum has no "verification" category; `announcement` (account
+ * notices) carries them rather than a migration for a label.
+ */
+async function notifyKyc(tx: Tx, userId: string, now: Date, title: string, body: string) {
+  await notifyUser(tx, { userId, category: "announcement", title, body, now, essential: true });
 }

@@ -8,6 +8,8 @@ import {
   uniqueIndex,
 } from "drizzle-orm/pg-core";
 
+import type { KycPhotoUploads } from "@/types/admin";
+
 import { ts } from "./columns";
 import { kycDocumentTypeEnum, kycReviewStatusEnum } from "./enums";
 import { users } from "./users";
@@ -45,6 +47,14 @@ export const kycSubmissions = pgTable(
     rejectionReason: text("rejection_reason"),
     /** Automated signals a provider would return. */
     riskFlags: jsonb("risk_flags").$type<string[]>().notNull().default([]),
+    /**
+     * What happened to the document photo and the live photo: stored, failed
+     * (with the reason and the upload attempts) or not provided. A failed
+     * upload never discards the submission — the declared details are kept
+     * and the reviewer sees why the photo is missing. Null on cases from
+     * before this was recorded.
+     */
+    photoUploads: jsonb("photo_uploads").$type<KycPhotoUploads>(),
   },
   (table) => [
     index("kyc_submissions_user_idx").on(table.userId),

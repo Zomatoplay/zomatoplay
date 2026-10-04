@@ -3,7 +3,11 @@ import { describe, test } from "node:test";
 
 import {
   dateOfBirthRefusal,
+  defaultPickerBirthDate,
+  displayDateFromIso,
   documentNumberRefusal,
+  formatDobInput,
+  isoFromDisplayDate,
   latestAdultBirthDate,
   maskDocumentNumber,
   verhoeffValid,
@@ -89,5 +93,33 @@ describe("document numbers", () => {
   test("only the last four characters are kept", () => {
     assert.equal(maskDocumentNumber("abcpe1234f"), "•••• •••• 234F");
     assert.ok(!maskDocumentNumber(aadhaar).includes(aadhaar.slice(0, 8)));
+  });
+});
+
+describe("date of birth as DD/MM/YYYY", () => {
+  test("typing inserts the slashes and stops at 8 digits", () => {
+    assert.equal(formatDobInput("0"), "0");
+    assert.equal(formatDobInput("051"), "05/1");
+    assert.equal(formatDobInput("05101990"), "05/10/1990");
+    assert.equal(formatDobInput("05/10/19901234"), "05/10/1990");
+    assert.equal(formatDobInput("05-10-1990"), "05/10/1990");
+    assert.equal(formatDobInput("1990-10-05"), "05/10/1990", "an autofilled ISO date");
+  });
+
+  test("display and ISO convert both ways; incomplete is empty", () => {
+    assert.equal(isoFromDisplayDate("05/10/1990"), "1990-10-05");
+    assert.equal(isoFromDisplayDate("05/10/199"), "");
+    assert.equal(displayDateFromIso("1990-10-05"), "05/10/1990");
+    assert.equal(displayDateFromIso(""), "");
+  });
+
+  test("an impossible typed date is refused by the same server rule", () => {
+    assert.equal(dateOfBirthRefusal(isoFromDisplayDate("31/02/1990")), "That date doesn't exist.");
+  });
+
+  test("the calendar opens on an adult date, not 1900 or today", () => {
+    const now = new Date("2026-10-05T06:00:00.000Z");
+    assert.equal(defaultPickerBirthDate(now), "2001-10-05");
+    assert.equal(dateOfBirthRefusal(defaultPickerBirthDate(now), now), null);
   });
 });

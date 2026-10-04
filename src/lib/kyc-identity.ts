@@ -202,3 +202,42 @@ export function dateOfBirthRefusal(dob: string, now: Date = new Date()): string 
   if (y < Number(today.slice(0, 4)) - 120) return "Check the year of your date of birth.";
   return null;
 }
+
+/*
+ * The date of birth is shown and typed as DD/MM/YYYY — the Indian convention,
+ * and not what a native date input shows on an en-US phone — and sent to the
+ * server as YYYY-MM-DD, which `dateOfBirthRefusal` checks.
+ */
+
+/** Keystrokes → `DD/MM/YYYY`, inserting the slashes as digits arrive. */
+export function formatDobInput(raw: string): string {
+  // Autofill (`autocomplete="bday"`) may hand over an ISO date.
+  const iso = /^\s*(\d{4})-(\d{2})-(\d{2})\s*$/.exec(raw);
+  if (iso) return `${iso[3]}/${iso[2]}/${iso[1]}`;
+  const digits = raw.replace(/\D/g, "").slice(0, 8);
+  if (digits.length <= 2) return digits;
+  if (digits.length <= 4) return `${digits.slice(0, 2)}/${digits.slice(2)}`;
+  return `${digits.slice(0, 2)}/${digits.slice(2, 4)}/${digits.slice(4)}`;
+}
+
+/** `DD/MM/YYYY` → `YYYY-MM-DD`, or "" while incomplete or malformed. */
+export function isoFromDisplayDate(display: string): string {
+  const match = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(display.trim());
+  return match ? `${match[3]}-${match[2]}-${match[1]}` : "";
+}
+
+/** `YYYY-MM-DD` → `DD/MM/YYYY`, or "" when not that shape. */
+export function displayDateFromIso(iso: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  return match ? `${match[3]}/${match[2]}/${match[1]}` : "";
+}
+
+/**
+ * Where the calendar opens when nothing is entered yet: 25 years ago. A picker
+ * with no value opens on today (every day disabled under the 18+ limit) or,
+ * with a `min`, on 1900 — both a long way from any customer's birthday.
+ */
+export function defaultPickerBirthDate(now: Date = new Date()): string {
+  const [y, m, d] = businessToday(now).split("-").map(Number);
+  return new Date(Date.UTC(y - 25, m - 1, Math.min(d, 28))).toISOString().slice(0, 10);
+}

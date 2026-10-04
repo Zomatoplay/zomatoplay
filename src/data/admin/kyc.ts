@@ -673,7 +673,9 @@ export const kycRejectionReasons = [
   "Details on the document do not match the declared identity.",
   "Liveness check failed or could not be matched to the document.",
   "Suspected duplicate or previously rejected account.",
-  "Document type is not accepted for this jurisdiction.",
+  // No "document type not accepted" preset: every type the form offers
+  // (`@/lib/kyc-identity`) is accepted, so that reason could only ever reject
+  // a valid Aadhaar, PAN, passport, licence or national ID by mistake.
 ];
 
 export function getKycSubmissionById(id: string): KycSubmission | undefined {

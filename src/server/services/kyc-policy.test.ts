@@ -4,7 +4,10 @@ import { describe, test } from "node:test";
 import {
   kycFileRefusal,
   MAX_KYC_FILE_BYTES,
+  MAX_REPORTED_ATTEMPTS,
   kycFileReferencesRefusal,
+  photoOutcome,
+  sanitizeUploadReport,
 } from "./kyc-policy";
 
 const both = {
@@ -70,5 +73,69 @@ describe("KYC file type and size", () => {
       kycFileRefusal("selfie", { contentType: "image/jpeg", byteSize: MAX_KYC_FILE_BYTES + 1 }) ?? "",
       /larger than 10 MB/i,
     );
+  });
+});
+
+describe("photo upload outcomes: a storage failure never loses the submission", () => {
+  const now = new Date("2026-10-05T10:00:00.000Z");
+
+  test("only a server-verified object is stored", () => {
+    const report = sanitizeUploadReport({ attempts: [{ at: now.toISOString(), ok: true }] }, now);
+    assert.equal(photoOutcome(report, true).status, "stored");
+    // The browser saying "ok" is not proof: no verified object, not stored.
+    assert.equal(photoOutcome(report, null).status, "failed");
+  });
+
+  test("a failed browser upload is recorded with its reason and attempts", () => {
+    const report = sanitizeUploadReport(
+      {
+        attempts: [
+          { at: "2026-10-05T09:58:00.000Z", ok: false, stage: "put", httpStatus: 0, reference: "abc-123" },
+          { at: "2026-10-05T09:59:00.000Z", ok: false, stage: "timeout" },
+        ],
+        replaced: 1,
+      },
+      now,
+    );
+    const outcome = photoOutcome(report, null);
+    assert.equal(outcome.status, "failed");
+    assert.match(outcome.reason ?? "", /timed out/);
+    assert.equal(outcome.attempts.length, 2);
+    assert.equal(outcome.attempts[0].reference, "abc-123");
+    assert.match(outcome.attempts[0].hint ?? "", /CORS/);
+    assert.equal(outcome.replaced, 1);
+  });
+
+  test("an upload the server could not verify is failed, with the server's reason", () => {
+    const report = sanitizeUploadReport({ attempts: [{ ok: true }] }, now);
+    const outcome = photoOutcome(report, "The photo could not be found.");
+    assert.equal(outcome.status, "failed");
+    assert.match(outcome.reason ?? "", /could not be found/);
+  });
+
+  test("nothing attempted is not provided", () => {
+    assert.equal(photoOutcome(sanitizeUploadReport(undefined, now), null).status, "not_provided");
+  });
+
+  test("the browser's report is bounded and cleaned", () => {
+    const report = sanitizeUploadReport(
+      {
+        attempts: Array.from({ length: 50 }, () => ({
+          at: "2099-01-01T00:00:00.000Z",
+          ok: false,
+          httpStatus: 403,
+          reference: "<script>",
+          extra: "ignored",
+        })),
+        replaced: 10_000,
+      },
+      now,
+    );
+    assert.equal(report.attempts.length, MAX_REPORTED_ATTEMPTS);
+    assert.equal(report.attempts[0].at, now.toISOString(), "a future time is clamped to now");
+    assert.equal(report.attempts[0].reference, null, "a malformed reference is dropped");
+    assert.match(report.attempts[0].hint ?? "", /HTTP 403/);
+    assert.equal(report.replaced, 99);
+    assert.deepEqual(Object.keys(report.attempts[0]).sort(), ["at", "hint", "outcome", "reference"]);
   });
 });

@@ -84,8 +84,8 @@ export const notificationPreferences: NotificationPreference[] = [
   {
     id: "referral",
     label: "Referrals",
-    description: "New sign-ups, commissions and VIP level changes.",
-    enabled: false,
+    description: "New referrals joining, commissions earned and credited.",
+    enabled: true,
   },
   {
     id: "announcement",

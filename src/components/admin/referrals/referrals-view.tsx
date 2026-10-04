@@ -28,10 +28,9 @@ import {
 import { ConfirmActionDialog } from "@/components/admin/shared/confirm-action-dialog";
 import { useAdminAction } from "@/components/admin/shared/use-admin-action";
 import { EmptyState } from "@/components/shared/empty-state";
-import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ADMIN_LIST_SPECS } from "@/constants/admin";
-import { vipLevels } from "@/data/referrals";
+import { resolveReferralDepthRates } from "@/lib/referral-rates";
 import { Button } from "@/components/ui/button";
 import { releaseCommissionAction } from "@/app/admin/actions";
 import { canManage } from "@/lib/admin-permissions";
@@ -51,10 +50,9 @@ import { formatBusinessDateTime } from "@/lib/business-time";
 /**
  * Referral programme administration.
  *
- * The VIP tiers rendered here are read from `@/data/referrals` — the same
- * module the user application reads. Percentages and qualifying thresholds are
- * never restated in this component, so a future config service changes both
- * applications by changing one file.
+ * The depth rates shown here are `platform_settings.referrals.
+ * depthRatesPercent` — the values the accrual reads and the user application
+ * shows — never restated in this component.
  */
 
 const ACCOUNT_SPEC = ADMIN_LIST_SPECS.referralAccounts;
@@ -131,14 +129,12 @@ export function ReferralsBrowser({
   const referralAccounts = accounts.result.rows;
   const commissionLedger = commissions.result.rows;
 
+  // VIP is referral depth, relative to each referrer — never an account-level
+  // grade — so the old filter by account level is not offered (only "All").
   const vipOptions: FilterOption<string>[] = [
     { value: "all", label: "All", count: accounts.statusCounts.all ?? 0 },
-    ...vipLevels.map((level) => ({
-      value: level.id,
-      label: level.name,
-      count: accounts.statusCounts[level.id] ?? 0,
-    })),
   ];
+  const depthRates = resolveReferralDepthRates(settings.referrals.depthRatesPercent);
 
   const commissionStatusOptions: FilterOption<string>[] =
     COMMISSION_SPEC.statuses.map((value) => ({
@@ -177,24 +173,14 @@ export function ReferralsBrowser({
       ),
     },
     {
-      id: "vip",
-      header: "VIP",
-      cell: (account) => (
-        <Badge variant="brand">
-          {vipLevels.find((level) => level.id === account.vipLevel)?.name ??
-            account.vipLevel}
-        </Badge>
-      ),
-    },
-    {
       id: "direct",
-      header: "Tier 1",
+      header: "VIP 1",
       numeric: true,
       cell: (account) => account.directReferrals,
     },
     {
       id: "indirect",
-      header: "Tier 2",
+      header: "VIP 2",
       numeric: true,
       hideBelow: "lg",
       cell: (account) => account.indirectReferrals,
@@ -275,9 +261,9 @@ export function ReferralsBrowser({
     },
     {
       id: "tier",
-      header: "Tier",
+      header: "VIP",
       numeric: true,
-      cell: (entry) => `Tier ${entry.tier}`,
+      cell: (entry) => `VIP ${entry.tier}`,
     },
     {
       id: "plan",
@@ -371,56 +357,22 @@ export function ReferralsBrowser({
       </AdminStatGrid>
 
       <DetailCard
-        title="VIP levels"
-        description="Commission percentages and qualifying thresholds. Configured as data and shared with the user application."
+        title="Commission by referral depth"
+        description="VIP is how far the investor is from the referrer: a direct referral is VIP 1, their referral VIP 2, one further VIP 3. Paid on the investor's plan allocation; deeper levels earn nothing. Referral counts never change a level."
+        actions={
+          <Button asChild variant="outline" size="sm">
+            <Link href="/admin/settings">Edit rates</Link>
+          </Button>
+        }
       >
-        <ul className="grid gap-3 md:grid-cols-3">
-          {vipLevels.map((level) => (
-            <li
-              key={level.id}
-              className="rounded-xl border border-border p-3"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-semibold">{level.name}</span>
-                <Badge variant="outline">
-                  {
-                    referralAccounts.filter(
-                      (account) => account.vipLevel === level.id,
-                    ).length
-                  }{" "}
-                  users
-                </Badge>
-              </div>
-              <dl className="mt-2.5 space-y-1.5 text-xs">
-                <div className="flex justify-between gap-3">
-                  <dt className="text-muted-foreground">Tier 1 commission</dt>
-                  <dd className="tabular font-medium">
-                    {level.tier1CommissionPercent}%
-                  </dd>
-                </div>
-                <div className="flex justify-between gap-3">
-                  <dt className="text-muted-foreground">Tier 2 commission</dt>
-                  <dd className="tabular font-medium">
-                    {level.tier2CommissionPercent}%
-                  </dd>
-                </div>
-                <div className="flex justify-between gap-3">
-                  <dt className="text-muted-foreground">Active referrals</dt>
-                  <dd className="tabular font-medium">
-                    {level.requirements.activeReferrals}+
-                  </dd>
-                </div>
-                <div className="flex justify-between gap-3">
-                  <dt className="text-muted-foreground">Team volume</dt>
-                  <dd className="tabular font-medium">
-                    {formatUsdt(level.requirements.teamVolumeUsdt, {
-                      withSymbol: false,
-                      compact: true,
-                    })}
-                    +
-                  </dd>
-                </div>
-              </dl>
+        <ul className="grid gap-3 sm:grid-cols-3">
+          {depthRates.map((rate, index) => (
+            <li key={index} className="rounded-xl border border-border p-3">
+              <p className="text-sm font-semibold">VIP {index + 1}</p>
+              <p className="text-xs text-muted-foreground">
+                {index === 0 ? "Direct referral" : index === 1 ? "Second level" : "Third level"}
+              </p>
+              <p className="tabular mt-2 text-xl font-semibold">{rate}%</p>
             </li>
           ))}
         </ul>
@@ -470,15 +422,11 @@ export function ReferralsBrowser({
                         {account.referralCode}
                       </p>
                     </Link>
-                    <Badge variant="brand">
-                      {vipLevels.find((level) => level.id === account.vipLevel)
-                        ?.name ?? account.vipLevel}
-                    </Badge>
                   </div>
                   <DataCardRow label="Referrals">
                     <span className="tabular">
-                      {account.directReferrals} tier 1 ·{" "}
-                      {account.indirectReferrals} tier 2
+                      {account.directReferrals} VIP 1 ·{" "}
+                      {account.indirectReferrals} VIP 2
                     </span>
                   </DataCardRow>
                   <DataCardRow label="Team volume">
@@ -543,7 +491,7 @@ export function ReferralsBrowser({
                     </Link>
                   </DataCardRow>
                   <DataCardRow label="Generated by">
-                    {entry.sourceUserName} · Tier {entry.tier}
+                    {entry.sourceUserName} · VIP {entry.tier}
                   </DataCardRow>
                   <DataCardRow label="Amount">
                     <span className="tabular text-positive">

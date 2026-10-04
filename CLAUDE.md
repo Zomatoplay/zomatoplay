@@ -68,6 +68,15 @@ or a USDT trading interface. If a request implies any of these, stop and clarify
   catalogue and platform reads return the seed modules in `@/data`. User-scoped
   reads and every write refuse instead — deliberate (§16.3).
 
+**In-app notifications are written for real account events** — deposit credited
+/ not credited, withdrawal requested / approved / paid / rejected, withdrawal
+password created / locked / reset, KYC submitted / approved / rejected / needs
+attention, new sign-in, security changes, sessions revoked, a referral joining,
+referral commission earned / credited — by `notifyUser`
+(`services/notify.ts`), inside the transaction of the event itself. One
+`INSERT … SELECT` that honours the category switch (choice, else default);
+security and KYC are `essential` and ignore it. Never for clicks or views.
+
 **Intentionally not implemented:** outbound blockchain of any kind (§18.1); real
 withdrawals or a payment gateway (§17.4); server-side session revocation for
 operators (§19.6); per-user deposit addresses (removed, §18.8); an automated KYC
@@ -323,18 +332,27 @@ aesthetics.
 - **Investment** — a user's allocation into a plan.
 - **Reward** — profit credited to the available balance on the plan's schedule.
 - **KYC** — required before investing or withdrawing. Both flows gate on it.
-- **Referral / VIP** — three levels, two commission tiers. Rates live in
-  `src/data/referrals.ts` and in `vip_levels`. **Never hard-code them in
-  components, and never restate a rate in a service** — `referrals-write.service`
-  reads it from `vip_levels` joined on the *beneficiary's* level, so the CRM and
-  the user app can never quote different numbers.
+- **Referral / VIP — commission by referral DEPTH (client decision, 2026-10).**
+  VIP is relative to the referrer, never an account grade: the person you
+  referred is your VIP 1, their referral your VIP 2, one further your VIP 3.
+  Commission is a percentage of the referred person's plan allocation:
+  **VIP 1 8%, VIP 2 5%, VIP 3 2%** at launch, edited in Admin → Settings →
+  Referrals and stored in `platform_settings.referrals.depthRatesPercent`
+  (`@/lib/referral-rates`: resolver, save validation, tested). Depth 4+ earns
+  nothing; a 0% rate switches one depth off. **Referral counts and volume never
+  change anybody's level or rate, and there is no promotion.** The accrual, the
+  customer page (`getReferralDepthRates`, catalogue-cached and cleared on save)
+  and the CRM all read that one setting — **never restate a rate in a
+  component or a service.** The rate is read inside the allocation's
+  transaction and the amount stored on the entry, so a rate change reaches only
+  later allocations; recorded commission is never recalculated.
 
   **What an allocation does.** `createInvestment` calls
   `accrueReferralCommission` inside its own transaction: a `commission_entries`
-  row for the direct referrer at their tier-1 rate, one for that person's
-  referrer at tier-2, the direct `referrals` row moved `registered → active`, and
-  both beneficiaries' `referral_accounts` aggregates advanced. Two tiers, never a
-  walk up a chain. `activeReferrals` is counted on the *transition* only, under a
+  row (`tier` = depth 1–3) for each of up to three referrers walking up the
+  direct edges, the direct `referrals` row moved `registered → active`, and each
+  beneficiary's `referral_accounts` aggregates advanced. At most three lookups,
+  and a cycle cannot pay one person twice. `activeReferrals` is counted on the *transition* only, under a
   `for update` on the edge, so two concurrent allocations cannot both count it.
 
   **Accrual credits nobody.** Entries are written `pending` with a `release_at`
@@ -356,23 +374,14 @@ aesthetics.
   asserted in the `UPDATE`'s own `WHERE` — so the job running twice, two passes
   overlapping, and the job racing an operator all pay exactly once.
 
-  **The programme's switches are read, not decorative.** `programmeEnabled` and
-  `maxTiers` are honoured by `accrueReferralCommission`; `maxTiers` is clamped to
-  2 because the VIP table defines exactly two commission columns.
+  **The programme switch is read, not decorative.** `programmeEnabled` is
+  honoured by `accrueReferralCommission`. `maxTiers` is no longer read: the
+  depth is always three, and a depth is switched off by setting its rate to 0.
 
-  **VIP as the customer sees it is referral DEPTH** (2026-10): someone you
-  referred is VIP 1 to you, their referrals VIP 2, and so on
-  (`listReferralNetwork`, a recursive CTE over `users.referred_by_code`, capped
-  at 10 levels). It never depends on counts or amounts. Commission is
-  unchanged: two tiers, VIP 1 and VIP 2, at the rates below — depth 3+ earns
-  none, and **no third rate may be invented**. The account-level `vip_level`
-  below still decides those two rates and is shown to customers only as
-  "Commission rate", never as their VIP.
-
-  **The account-level commission level advances on its own, and only upward** — the highest level meeting
-  both `required_active_referrals` and `required_team_volume_usdt`, applied after
-  the commission so an allocation pays at the rate held when it was made. There
-  is deliberately no demotion.
+  The referral page lists the network by depth (`listReferralNetwork`, a
+  recursive CTE over `users.referred_by_code`, capped at 10 levels) beside the
+  three rates. `users.vip_level` and the `vip_levels` table remain as stored
+  history only: nothing prices commission from them and nothing promotes.
 - **Deposit lifecycle** — select network → show address → await transfer →
   detected → confirmations accumulate → credited.
 
@@ -1040,7 +1049,10 @@ in Postgres.
   Block Public Access. Runbook: `docs/rollout-phone-s3-deposits-pwa.md` §2.
 - **Profile photos** (`server/storage/avatar-store.ts`) use the same bucket and
   config under `avatars/{userId}/{uuid}`, with the same presigned-PUT, own-key
-  and HeadObject rules, and a 15-minute presigned GET for display. Optional:
+  and HeadObject rules. Displayed through `/api/avatar` (session-scoped, read
+  server-side, `private` cache keyed on part of the key) — the browser never
+  reads the bucket directly; a refresh used to lose the photo when the page
+  switched from the local preview to a presigned S3 link. Optional:
   onboarding hides the control when S3 is off.
 - **`supabase` — the original bucket, legacy.** Described below. It authorises
   by the uploader's *Supabase* session, so only an email-signed-in customer can
@@ -1249,14 +1261,15 @@ property the test owns — never a fact about the physical table.**
 | `lib/phone.test.ts` | no | Indian mobile normalisation |
 | `server/storage/s3-kyc-store.test.ts` | no | S3 off by default, opaque keys, forged keys refused, signed size/type |
 | `lib/pwa-install.test.ts` | no | install-prompt policy, iPad-as-Mac detection |
-| `server/referrals.integration.test.ts` | yes | commission accrual, tiers, and that it credits nobody |
+| `server/referrals.integration.test.ts` | yes | depth commission VIP 1/2/3 and nothing deeper, account level ignored, no promotion, rate change reaches new allocations only, credits nobody |
+| `lib/referral-rates.test.ts` | no | depth rates: launch 8/5/2, stored values, fallback, save validation |
 | `server/plan-tiers.integration.test.ts` | yes | tier resolution, the snapshot, no retroactive repricing |
 | `server/deposit-confirmation.integration.test.ts` | yes | deposit announcement; owner-scoped one-way acknowledgement |
 | `server/kyc-storage.integration.test.ts` | yes | RLS closed on every table, derived from the schema |
 | `server/commission-release.integration.test.ts` | partly | eligibility, missed-midnight recovery, pay-once-under-race |
 | `server/pipeline.integration.test.ts` | partly | redaction, correlation, recording |
-| `server/services/kyc-policy.test.ts` | no | KYC files optional; references whole; type and size rules |
-| `lib/kyc-identity.test.ts` | no | DOB (18+, IST, no future, real dates); document numbers per type; mask |
+| `server/services/kyc-policy.test.ts` | no | references whole; type and size rules; photo upload outcomes (only verified = stored, failures kept with reason and attempts, report bounded) |
+| `lib/kyc-identity.test.ts` | no | DOB (18+, IST, no future, real dates, DD/MM/YYYY entry, picker start); document numbers per type; mask |
 | `server/admin/agent-access-code.integration.test.ts` | yes | per-operator access code: own number only, disabled/no-code refused, no env needed, hash stored |
 | `lib/image-compress.test.ts` | no | resize maths, PDFs untouched, no-DOM fallback |
 | `server/services/manual-credit.test.ts` | no | credit amount, customer id, key and note validation |
@@ -2221,16 +2234,28 @@ for weeks. Every level goes through `redact()`.
   origin — which is every phone testing a LAN address. The person types their
   document number; the server validates it and stores only the mask.
 
-  **Uploads are OPTIONAL (client decision, 2026-10)** — a submission needs a
+  **Both photos are REQUIRED INPUT; storage is not a gate (client decision,
+  2026-10)** — a submission needs a
   verified mobile number, the legal name, a date of birth at least 18 years
-  before today (IST, never in the future) and the document type + number,
+  before today (IST, never in the future; typed as DD/MM/YYYY or picked from a
+  calendar that opens 25 years back) and the document type + number,
   validated per type (Aadhaar 12 digits + Verhoeff, PAN, Indian passport,
   Indian driving-licence layouts, other ID 4–20 characters) by
   `@/lib/kyc-identity` on the form AND again in `submitKycAction`. The full
   number reaches the server for that check and only its mask
   (`•••• •••• 1234`) is stored — never logged; Aadhaar may not be stored in
-  full. The document photo/PDF and the live photo are each optional
-  (`kycFileReferencesRefusal`, pure and tested); without a document store the
+  full. With a document store configured, the document photo/PDF and the live
+  photo are required on the form and by `submitKycAction` (uploaded, or at
+  least attempted). **A photo that fails to reach storage never fails the
+  submission**: the browser retries once, then submits with its attempt report;
+  the server verifies each referenced object on its own and writes
+  `kyc_submissions.photo_uploads` — per photo `stored` / `failed` (reason,
+  attempts with time, hint and log reference, replacements) / `not_provided`
+  (`photoOutcome`, `sanitizeUploadReport`, pure and tested; only a
+  server-verified object is ever `stored`). Flags `document_upload_failed` /
+  `live_photo_upload_failed`, a `kyc.submit.photo_not_stored` pipeline event,
+  and the CRM's *Photo uploads* card (queue and user detail) show it; the
+  customer is told the submission was received. Without a document store the
   photo steps are not shown. A file
   that IS referenced must be a whole, verified upload: each storage key is
   bound to its kind, a selfie must be an image, and sizes and types are taken
@@ -2309,8 +2334,11 @@ The customer app installs to a home screen; the CRM is not offered for install.
   Registered in production builds only (`ServiceWorkerRegistration`); `/sw.js`
   is served `no-cache` (`next.config.ts`) and excluded from the middleware.
 - `InstallPrompt` (in `AppShell`) — the policy is `lib/pwa-install.ts`, tested:
-  third session onward, 20 s in, never when standalone, "Not now" for 14 days,
-  three dismissals and never again. Chromium gets the native prompt; iPhone/iPad
+  third session onward, a short delay in, never while installed (standalone or
+  `appinstalled`; a later `beforeinstallprompt` means it was uninstalled and
+  clears that), "Not now" waits 7, then 14, then 30 days and then asks again —
+  never stops for good. There is no Web Push: notifications are in-app only
+  (§2). Chromium gets the native prompt; iPhone/iPad
   get Share → Add to Home Screen → Add; other browsers get nothing. State is
   per-device `localStorage`, every access guarded.
 - The session is an httpOnly cookie, so sign-in survives closing and reopening

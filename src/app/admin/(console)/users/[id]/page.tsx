@@ -3,8 +3,9 @@ import { notFound } from "next/navigation";
 
 import { UserDetailView } from "@/components/admin/users/user-detail-view";
 import { AdminDataProvider } from "@/lib/admin-store";
-import { getAdminUser } from "@/server/services/admin.service";
+import { getAdminUser, getKycSubmissionsForUser } from "@/server/services/admin.service";
 import { getWithdrawalPasswordState } from "@/server/services/withdrawal-password.service";
+import { getCurrentOperator, operatorHolds } from "@/server/admin/session";
 
 /**
  * A single user's profile.
@@ -69,14 +70,20 @@ export default async function AdminUserDetailPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const [user, withdrawalPassword] = await Promise.all([
+  // The KYC tab reads `kyc` from the store; without this slice every account
+  // showed "No verification submitted" even with cases in the queue. Only an
+  // operator who may view KYC receives the cases (memoised session read).
+  const operator = await getCurrentOperator();
+  const mayViewKyc = operator ? operatorHolds(operator, "kyc", "view") : false;
+  const [user, withdrawalPassword, kyc] = await Promise.all([
     findUser(id),
     getWithdrawalPasswordState(id),
+    mayViewKyc ? getKycSubmissionsForUser(id) : Promise.resolve([]),
   ]);
   if (!user) notFound();
 
   return (
-    <AdminDataProvider data={{ users: [{ ...user, withdrawalPassword }] }}>
+    <AdminDataProvider data={{ users: [{ ...user, withdrawalPassword }], kyc }}>
       <UserDetailView userId={id} />
     </AdminDataProvider>
   );

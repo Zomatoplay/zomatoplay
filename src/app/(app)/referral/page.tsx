@@ -18,7 +18,7 @@ import {
   ListSkeleton,
   StatGridSkeleton,
 } from "@/components/shared/page-skeleton";
-import { getVipLevels } from "@/server/services/catalogue.service";
+import { getReferralDepthRates } from "@/server/services/catalogue.service";
 import {
   getCommissionHistory,
   getReferralSummary,
@@ -85,7 +85,7 @@ export default function ReferralPage() {
         <section className="space-y-3">
           <SectionHeader
             title="VIP levels"
-            description="Your network by distance from you: people you referred are VIP 1, their referrals VIP 2, and so on."
+            description="VIP shows how far someone is from you in your network. You earn a share of every plan your VIP 1, 2 and 3 invest in."
           />
           <SectionBoundary title="VIP levels" fallback={<ListSkeleton rows={3} />}>
             <VipLevelsSection />
@@ -113,11 +113,10 @@ export default function ReferralPage() {
  * account whose summary has not loaded must not look the same.
  */
 async function ReferralSummarySection() {
-  const [summary, vipLevels] = await Promise.all([
+  const [summary, rates] = await Promise.all([
     getReferralSummary(),
-    getVipLevels(),
+    getReferralDepthRates(),
   ]);
-  const level = vipLevels.find((vip) => vip.id === summary.currentLevel);
 
   return (
     <div className="grid grid-cols-2 gap-3">
@@ -138,14 +137,10 @@ async function ReferralSummarySection() {
         tone="positive"
       />
       <StatTile
-        label="Commission rate"
-        value={
-          level
-            ? `${level.tier1CommissionPercent}% / ${level.tier2CommissionPercent}%`
-            : "—"
-        }
+        label="Commission"
+        value={rates.map((rate) => `${rate}%`).join(" / ")}
         icon={Crown}
-        hint="On VIP 1 / VIP 2 allocations"
+        hint="VIP 1 / VIP 2 / VIP 3"
       />
     </div>
   );
@@ -170,17 +165,8 @@ async function ReferralLinkSection() {
 
 /** The network by depth, and the commission each depth earns. */
 async function VipLevelsSection() {
-  const [summary, vipLevels, network] = await Promise.all([
-    getReferralSummary(),
-    getVipLevels(),
-    getReferrals(),
-  ]);
-  return (
-    <VipLevels
-      referrals={network}
-      commissionLevel={vipLevels.find((vip) => vip.id === summary.currentLevel)}
-    />
-  );
+  const [rates, network] = await Promise.all([getReferralDepthRates(), getReferrals()]);
+  return <VipLevels referrals={network} rates={rates} />;
 }
 
 /** The referral list and the commission ledger. */

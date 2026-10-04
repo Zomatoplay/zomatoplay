@@ -1,7 +1,8 @@
 import { Crown } from "lucide-react";
 
 import { cn } from "@/lib/utils";
-import type { Referral, VipLevel } from "@/types";
+import type { ReferralDepthRates } from "@/lib/referral-rates";
+import type { Referral } from "@/types";
 
 /**
  * VIP levels by referral DEPTH, from this account's point of view.
@@ -10,19 +11,18 @@ import type { Referral, VipLevel } from "@/types";
  * further is VIP 3, and so on. It never depends on how many people anyone
  * referred or how much they invested — 500 direct referrals are 500 × VIP 1.
  *
- * Commission is unchanged: it is paid on VIP 1 and VIP 2 allocations at the
- * two rates the programme defines (`vip_levels`, joined on this account), and
- * deeper levels earn none — there is no third commission rate, and none is
- * shown.
+ * Commission is paid on VIP 1, 2 and 3 allocations at the depth rates an
+ * operator sets (`@/lib/referral-rates`, the same values the accrual reads);
+ * deeper levels earn none.
  */
 export function VipLevels({
   referrals,
-  commissionLevel,
+  rates,
   className,
 }: {
   referrals: Referral[];
-  /** The programme row that sets this account's two commission rates. */
-  commissionLevel: VipLevel | undefined;
+  /** Commission percent for VIP 1, VIP 2 and VIP 3. */
+  rates: ReferralDepthRates;
   className?: string;
 }) {
   const counts = new Map<number, number>();
@@ -33,10 +33,8 @@ export function VipLevels({
   const levels = Array.from({ length: deepest }, (_, index) => index + 1);
 
   function commissionFor(depth: number): string {
-    if (!commissionLevel) return "—";
-    if (depth === 1) return `${commissionLevel.tier1CommissionPercent}% commission`;
-    if (depth === 2) return `${commissionLevel.tier2CommissionPercent}% commission`;
-    return "No commission";
+    const rate = rates[depth - 1];
+    return rate !== undefined && rate > 0 ? `You earn ${rate}%` : "No commission";
   }
 
   return (
@@ -67,8 +65,8 @@ export function VipLevels({
         ))}
       </ul>
       <p className="px-1 text-[11px] leading-relaxed text-muted-foreground">
-        VIP level shows how far someone is from you in your referral network,
-        not how many people they referred.
+        Commission is a share of the amount they invest in a plan. VIP level
+        is how far someone is from you, never how many people they referred.
       </p>
     </div>
   );

@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
-import { vipLevels } from "@/data/referrals";
+import { resolveReferralDepthRates } from "@/lib/referral-rates";
 import { canManage } from "@/lib/admin-permissions";
 import { useAdminStore } from "@/lib/admin-store";
 import { useAdminAction } from "@/components/admin/shared/use-admin-action";
@@ -84,6 +84,12 @@ export function SettingsForm({
       [group]: { ...current[group], ...changes },
     }));
   }
+
+  // The draft as typed — never re-resolved, or an out-of-range entry would
+  // snap back to the defaults before the save could refuse it. Rows saved
+  // before the setting existed start from the resolved launch rates.
+  const depthRates =
+    draft.referrals.depthRatesPercent ?? resolveReferralDepthRates(undefined);
 
   return (
     <AdminSection className="space-y-4">
@@ -315,7 +321,7 @@ export function SettingsForm({
         {/* -------------------------------------------------- Referrals */}
         <DetailCard
           title="Referrals and VIP"
-          description="Programme switches. Commission percentages and thresholds are configured as data."
+          description="Programme switch, payout delay and the commission each referral depth earns."
         >
           <div className="space-y-4">
             <ToggleField
@@ -346,28 +352,31 @@ export function SettingsForm({
               }
             />
 
-            <div className="rounded-xl border border-border bg-secondary/40 p-3">
-              <p className="text-xs font-medium">Current VIP configuration</p>
-              <ul className="mt-2 space-y-1">
-                {vipLevels.map((level) => (
-                  <li
-                    key={level.id}
-                    className="flex justify-between gap-3 text-xs"
-                  >
-                    <span className="text-muted-foreground">{level.name}</span>
-                    <span className="tabular">
-                      {level.tier1CommissionPercent}% / {level.tier2CommissionPercent}%
-                      {" · "}
-                      {level.requirements.activeReferrals}+ referrals
-                    </span>
-                  </li>
-                ))}
-              </ul>
-              <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground">
-                Defined in <code className="font-mono">@/data/referrals</code> and
-                shared with the user application, so a config service can drive
-                both from one place.
+            <div className="space-y-2">
+              <p className="text-sm font-medium">Commission by referral depth</p>
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                Percent of the referred person&apos;s plan allocation. VIP 1 is a
+                direct referral, VIP 2 their referral, VIP 3 one level further;
+                deeper levels earn nothing. Applies to allocations made after
+                saving — commission already recorded keeps its amount.
               </p>
+              <div className="grid grid-cols-3 gap-2">
+                {([0, 1, 2] as const).map((index) => (
+                  <NumberField
+                    key={index}
+                    id={`referral-rate-${index + 1}`}
+                    label={`VIP ${index + 1} (%)`}
+                    step={0.01}
+                    value={depthRates[index]}
+                    disabled={!allowed}
+                    onChange={(value) => {
+                      const next = [...depthRates] as [number, number, number];
+                      next[index] = value;
+                      update("referrals", { depthRatesPercent: next });
+                    }}
+                  />
+                ))}
+              </div>
             </div>
           </div>
         </DetailCard>

@@ -30,6 +30,7 @@ import type {
   KycSubmission,
 } from "@/types/admin";
 import { formatDate } from "@/utils/format";
+import { kycDocumentLabel } from "@/lib/kyc-identity";
 
 /**
  * KYC review queue.
@@ -124,8 +125,8 @@ export function KycQueue({
       header: "Document",
       hideBelow: "lg",
       cell: (submission) => (
-        <span className="text-sm capitalize text-muted-foreground">
-          {submission.details.documentType.replace(/_/g, " ")}
+        <span className="text-sm text-muted-foreground">
+          {kycDocumentLabel(submission.details.documentType)}
         </span>
       ),
     },
@@ -225,9 +226,7 @@ export function KycQueue({
                 </span>
               </DataCardRow>
               <DataCardRow label="Document">
-                <span className="capitalize">
-                  {submission.details.documentType.replace(/_/g, " ")}
-                </span>
+                <span>{kycDocumentLabel(submission.details.documentType)}</span>
               </DataCardRow>
               {submission.riskFlags.length > 0 ? (
                 <div className="flex flex-wrap gap-1">

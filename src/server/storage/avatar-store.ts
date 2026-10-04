@@ -15,8 +15,8 @@ import { readS3KycConfig, s3For } from "./s3-kyc-store";
  * Same rules as `s3-kyc-store`: the browser PUTs to a 5-minute presigned URL
  * that signs the exact type and size; the server picks the key, refuses any
  * key outside the caller's own prefix, and checks what landed (HeadObject)
- * before storing it; nothing is ever public — the photo is shown through a
- * short-lived presigned GET. No credentials are read here (EC2 instance role).
+ * before storing it; nothing is ever public — the photo is shown through
+ * `/api/avatar`, which reads it server-side for the signed-in account only. No credentials are read here (EC2 instance role).
  *
  * The photo is optional. With S3 not configured, `isAvatarUploadAvailable()`
  * is false and the onboarding screen simply does not offer it.
@@ -107,20 +107,31 @@ export async function verifyAvatarObject(key: string): Promise<void> {
 }
 
 /**
- * A 15-minute read link for the account's own photo, or null when there is
- * none or S3 is not configured. Signing is local — no network round trip.
+ * Where the browser loads the account's own photo: a same-origin route
+ * (`/api/avatar`) that reads it from S3 server-side, or null when there is none.
+ *
+ * This replaced a 15-minute presigned S3 link. The photo showed right after
+ * upload (a local preview) and disappeared after a refresh, when the page
+ * switched to the S3 link — the browser's direct read from the private bucket
+ * is the step that failed, and a route on our own origin takes it out of the
+ * path. `v` changes with the key, so a replaced photo is never served stale
+ * from the browser cache.
  */
-export async function signAvatarUrl(key: string | null): Promise<string | null> {
+export function avatarDisplayPath(key: string | null | undefined): string | null {
   if (!key) return null;
+  return `/api/avatar?v=${encodeURIComponent(key.slice(-12))}`;
+}
+
+/** The photo's bytes, for `/api/avatar`. Throws when it cannot be read. */
+export async function readAvatarObject(
+  key: string,
+): Promise<{ body: Uint8Array; contentType: string }> {
   const config = readS3KycConfig();
-  if (!config) return null;
-  try {
-    return await getSignedUrl(
-      s3For(config),
-      new GetObjectCommand({ Bucket: config.bucket, Key: key }),
-      { expiresIn: 900 },
-    );
-  } catch {
-    return null;
+  if (!config) throw new AvatarStorageError("Photo storage is not available right now.");
+  const object = await s3For(config).send(new GetObjectCommand({ Bucket: config.bucket, Key: key }));
+  const contentType = object.ContentType ?? "";
+  if (!object.Body || !AVATAR_TYPES.includes(contentType as (typeof AVATAR_TYPES)[number])) {
+    throw new AvatarStorageError("That photo cannot be shown.");
   }
+  return { body: await object.Body.transformToByteArray(), contentType };
 }

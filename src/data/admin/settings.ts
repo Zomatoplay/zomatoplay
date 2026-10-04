@@ -61,6 +61,7 @@ export const platformSettings: PlatformSettings = {
   referrals: {
     programmeEnabled: true,
     payoutDelayDays: 3,
+    depthRatesPercent: [8, 5, 2],
     maxTiers: 2,
   },
   security: {

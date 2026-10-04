@@ -71,6 +71,7 @@ import {
 import {
   countKycSubmissionsByStatus,
   listKycSubmissions,
+  listKycSubmissionsForUser,
   pageKycSubmissions,
 } from "../repositories/kyc.repository";
 import { listPipelineEvents } from "../repositories/pipeline.repository";
@@ -466,6 +467,14 @@ export async function getAdminPlans(): Promise<AdminPlan[]> {
  */
 export async function getPlanRateHistory(planId: string): Promise<PlanRateHistoryEntry[]> {
   return fromDatabase((db) => listPlanRateHistory(db, planId), () => []);
+}
+
+/** One account's verification cases, for the user detail KYC tab. */
+export async function getKycSubmissionsForUser(userId: string): Promise<KycSubmission[]> {
+  return fromDatabase(
+    (db) => listKycSubmissionsForUser(db, userId),
+    () => seedKycSubmissions.filter((submission) => submission.userId === userId),
+  );
 }
 
 export async function getKycSubmissions(): Promise<KycSubmission[]> {

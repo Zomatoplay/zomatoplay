@@ -12,6 +12,7 @@ import {
   setTicketStatus,
 } from "@/server/services/tickets-write.service";
 import { financeSettingsRefusal } from "@/lib/platform-finance";
+import { referralDepthRatesRefusal } from "@/lib/referral-rates";
 import { parseSupportEmail, parseTelegramUsername, telegramLabel } from "@/lib/support";
 import { maskIndianMobile, normalizeIndianMobile } from "@/lib/phone";
 import { sendPasswordRecovery } from "@/lib/supabase/auth-rest";
@@ -1534,6 +1535,11 @@ export async function updateSettingsAction(input: {
       percentFee: input.settings.withdrawals?.percentFee,
     });
     if (financeRefusal) return { ok: false, message: financeRefusal };
+    // Referral commission is money owed to customers: the rates are checked
+    // here whatever the form allowed, and stored exactly as validated.
+    const depthRates = input.settings.referrals?.depthRatesPercent;
+    const referralRefusal = referralDepthRatesRefusal(depthRates);
+    if (referralRefusal) return { ok: false, message: referralRefusal };
     const minimumWithdrawal = input.settings.withdrawals.minimumUsdt;
     if (!Number.isFinite(minimumWithdrawal) || minimumWithdrawal <= 0 || minimumWithdrawal > 1_000_000) {
       return { ok: false, message: "The minimum withdrawal must be a positive amount." };
@@ -1566,7 +1572,7 @@ export async function updateSettingsAction(input: {
           withdrawals: input.settings.withdrawals,
           deposits: input.settings.deposits,
           investments: input.settings.investments,
-          referrals: input.settings.referrals,
+          referrals: { ...input.settings.referrals, depthRatesPercent: depthRates },
           security: input.settings.security,
           updatedAt: now,
           updatedBy: operator.name,

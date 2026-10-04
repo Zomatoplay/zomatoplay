@@ -3,12 +3,14 @@ import "server-only";
 /**
  * What a verification submission must carry.
  *
- * UPLOADS ARE OPTIONAL (client decision, 2026-10)
- * -----------------------------------------------
+ * PHOTOS ARE REQUIRED INPUT, STORAGE IS NOT A GATE (client decision, 2026-10)
+ * ---------------------------------------------------------------------------
  * A submission is the person's declared details (name, date of birth, the
- * document type and the last four characters of its number) from an account
- * with a verified mobile number. The identity-document photo/PDF and the live
- * photo are each OPTIONAL. What is NOT optional is honesty about them: a file
+ * document type and number) from an account with a verified mobile number,
+ * plus a document photo and a live photo whenever a document store is
+ * configured. A photo that fails to reach storage does not fail the
+ * submission — see "Photo upload outcomes" below. What is never optional is
+ * honesty about the files: a file
  * that is referenced must be a real upload — a key and a filename, distinct
  * from the other file, verified in storage — and a case without files is
  * labelled as such to the reviewer and to the customer. Submitting never
@@ -96,4 +98,122 @@ export function kycFileReferencesRefusal(input: {
     return "Your live photo must be a separate photo from your document.";
   }
   return null;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Photo upload outcomes (client decision, 2026-10)                            */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * The document photo and the live photo are REQUIRED INPUT, but a storage
+ * failure must not fail the submission: the declared details are recorded,
+ * the customer is told it was submitted, and the reviewer sees which photo is
+ * missing and why. These functions turn the browser's account of its upload
+ * attempts — diagnostic only, never proof — plus the server's own
+ * verification into what is stored on the case (`kyc_submissions.
+ * photo_uploads`). Only a server-verified object is ever `stored`.
+ */
+
+/** One attempt as the browser reports it. */
+export interface KycUploadAttemptInput {
+  at?: unknown;
+  ok?: unknown;
+  stage?: unknown;
+  httpStatus?: unknown;
+  reference?: unknown;
+}
+
+export interface KycUploadReportInput {
+  attempts?: unknown;
+  replaced?: unknown;
+}
+
+export interface KycPhotoAttempt {
+  at: string;
+  outcome: "stored" | "failed";
+  hint: string | null;
+  reference: string | null;
+}
+
+export interface KycPhotoOutcome {
+  status: "stored" | "failed" | "not_provided";
+  reason: string | null;
+  attempts: KycPhotoAttempt[];
+  replaced: number;
+}
+
+/** Bounds on what a browser may write into the case. */
+export const MAX_REPORTED_ATTEMPTS = 10;
+const MAX_REPLACED = 99;
+
+/** An operator-readable reason for one failed browser attempt. */
+export function uploadFailureHint(stage: unknown, httpStatus: unknown): string {
+  const status = Number.isInteger(httpStatus) ? Number(httpStatus) : 0;
+  if (stage === "prepare") return "The upload could not be started (storage slot refused).";
+  if (stage === "timeout") return "The upload timed out on the customer's connection.";
+  if (status === 0) {
+    return "The browser could not reach storage (network failure, or the bucket's CORS rule).";
+  }
+  return `Storage refused the upload (HTTP ${status}).`;
+}
+
+/** The browser's attempts, bounded and reduced to known fields. */
+export function sanitizeUploadReport(raw: unknown, now: Date): {
+  attempts: KycPhotoAttempt[];
+  replaced: number;
+} {
+  const report = (raw && typeof raw === "object" ? raw : {}) as KycUploadReportInput;
+  const list = Array.isArray(report.attempts) ? report.attempts : [];
+  const attempts = list.slice(-MAX_REPORTED_ATTEMPTS).map((item): KycPhotoAttempt => {
+    const attempt = (item && typeof item === "object" ? item : {}) as KycUploadAttemptInput;
+    const at = typeof attempt.at === "string" && !Number.isNaN(Date.parse(attempt.at))
+      ? new Date(Math.min(Date.parse(attempt.at), now.getTime())).toISOString()
+      : now.toISOString();
+    const ok = attempt.ok === true;
+    const reference =
+      typeof attempt.reference === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(attempt.reference)
+        ? attempt.reference
+        : null;
+    return {
+      at,
+      outcome: ok ? "stored" : "failed",
+      hint: ok ? null : uploadFailureHint(attempt.stage, attempt.httpStatus),
+      reference: ok ? null : reference,
+    };
+  });
+  const replaced = Number.isInteger(report.replaced)
+    ? Math.min(Math.max(Number(report.replaced), 0), MAX_REPLACED)
+    : 0;
+  return { attempts, replaced };
+}
+
+/**
+ * The stored outcome for one photo.
+ *
+ * `verified`: the server confirmed the object (true), refused it with a reason
+ * (string), or there was no object to check (null).
+ */
+export function photoOutcome(
+  report: { attempts: KycPhotoAttempt[]; replaced: number },
+  verified: true | string | null,
+): KycPhotoOutcome {
+  const lastFailure = [...report.attempts].reverse().find((a) => a.outcome === "failed");
+  if (verified === true) {
+    return { status: "stored", reason: null, ...report };
+  }
+  if (typeof verified === "string") {
+    return {
+      status: "failed",
+      reason: `Uploaded, but the server could not verify it: ${verified}`,
+      ...report,
+    };
+  }
+  if (report.attempts.length > 0) {
+    return {
+      status: "failed",
+      reason: lastFailure?.hint ?? "The photo did not reach storage.",
+      ...report,
+    };
+  }
+  return { status: "not_provided", reason: null, ...report };
 }

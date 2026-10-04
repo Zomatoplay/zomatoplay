@@ -11,6 +11,7 @@ import { closeAdminDb, closeDb, createAdminDb, isDatabaseConfigured } from "@/db
 import type { Database } from "@/db";
 import { decimal } from "@/db/money";
 import * as t from "@/db/schema";
+import { resolveReferralDepthRates } from "@/lib/referral-rates";
 
 import { createInvestment } from "./services/investments-write.service";
 import { releaseCommission } from "./services/referrals-write.service";
@@ -151,35 +152,45 @@ describe("referral commission", { skip }, () => {
       .orderBy(desc(t.commissionEntries.createdAt));
   }
 
-  test("an allocation pays the direct referrer at their VIP tier-1 rate", async () => {
-    const referrer = await makeUser("vip2");
+  /** The depth rates in force — the same setting the accrual reads. */
+  async function depthRates() {
+    const [row] = await db
+      .select({ referrals: t.platformSettings.referrals })
+      .from(t.platformSettings)
+      .where(eq(t.platformSettings.id, "default"));
+    return resolveReferralDepthRates(row?.referrals?.depthRatesPercent);
+  }
+
+  async function fund(userId: string, amount: string) {
+    await creditWallet(
+      { userId, amount: decimal(amount), description: "Test float", type: "deposit" },
+      OPERATOR,
+    );
+  }
+
+  test("a direct referrer earns the VIP 1 rate whatever their own account level", async () => {
+    // An account-level "vip3" referrer: the old model paid them more. Depth
+    // decides now, so they earn exactly the VIP 1 rate.
+    const referrer = await makeUser("vip3");
     const investor = await makeUser();
     await link(referrer, investor);
 
-    await creditWallet(
-      { userId: investor, amount: decimal("1000"), description: "Test float", type: "deposit" },
-      OPERATOR,
-    );
+    await fund(investor, "1000");
     await createInvestment(
       { userId: investor, planId, amount: decimal("500") },
       OPERATOR,
     );
 
-    const [rate] = await db
-      .select({ tier1: t.vipLevels.tier1CommissionPercent })
-      .from(t.vipLevels)
-      .where(eq(t.vipLevels.id, "vip2"));
-
+    const [vip1] = await depthRates();
     const entries = await commissionFor(referrer);
     assert.equal(entries.length, 1, "exactly one commission entry");
     assert.equal(entries[0].tier, 1);
     assert.equal(entries[0].sourceUserId, investor);
-    // The rate is read from the same table the UI quotes, not restated here.
-    assert.equal(entries[0].amountUsdt, 500 * (rate.tier1 / 100));
+    assert.equal(entries[0].amountUsdt, 500 * (vip1 / 100));
     assert.equal(
       entries[0].status,
       "pending",
-      "commission accrues pending — nothing settles it yet",
+      "commission accrues pending — release is a separate, scheduled step",
     );
   });
 
@@ -264,102 +275,90 @@ describe("referral commission", { skip }, () => {
     assert.equal((await commissionFor(referrer)).length, 2, "one entry per allocation");
   });
 
-  test("the second tier is paid, and there is no third", async () => {
-    const top = await makeUser("vip3");
-    const middle = await makeUser("vip3");
+  test("VIP 1, VIP 2 and VIP 3 are paid by depth, and nothing deeper", async () => {
+    // A → B → C → D → investor: D is the direct referrer (VIP 1), C VIP 2,
+    // B VIP 3, A is four levels up and earns nothing.
+    const a = await makeUser();
+    const b = await makeUser();
+    const c = await makeUser();
+    const d = await makeUser();
     const investor = await makeUser();
-    await link(top, middle);
-    await link(middle, investor);
+    await link(a, b);
+    await link(b, c);
+    await link(c, d);
+    await link(d, investor);
 
-    await creditWallet(
-      { userId: investor, amount: decimal("1000"), description: "Test float", type: "deposit" },
-      OPERATOR,
-    );
+    await fund(investor, "1000");
     await createInvestment({ userId: investor, planId, amount: decimal("600") }, OPERATOR);
 
-    const [rate] = await db
-      .select({
-        tier1: t.vipLevels.tier1CommissionPercent,
-        tier2: t.vipLevels.tier2CommissionPercent,
-      })
-      .from(t.vipLevels)
-      .where(eq(t.vipLevels.id, "vip3"));
+    const [vip1, vip2, vip3] = await depthRates();
+    for (const [beneficiary, depth, rate] of [
+      [d, 1, vip1],
+      [c, 2, vip2],
+      [b, 3, vip3],
+    ] as const) {
+      const entries = await commissionFor(beneficiary);
+      assert.equal(entries.length, 1, `VIP ${depth} is paid once`);
+      assert.equal(entries[0].tier, depth);
+      assert.equal(entries[0].sourceUserId, investor);
+      assert.equal(entries[0].amountUsdt, 600 * (rate / 100));
+    }
+    assert.equal((await commissionFor(a)).length, 0, "a fourth level earns nothing");
 
-    const direct = await commissionFor(middle);
-    assert.equal(direct.length, 1);
-    assert.equal(direct[0].tier, 1);
-    assert.equal(direct[0].amountUsdt, 600 * (rate.tier1 / 100));
-
-    const indirect = await commissionFor(top);
-    assert.equal(indirect.length, 1, "the grandparent is paid once");
-    assert.equal(indirect[0].tier, 2);
-    assert.equal(indirect[0].amountUsdt, 600 * (rate.tier2 / 100));
-
-    // Only the direct edge carries a `referrals` row for this investor, so the
-    // second-tier beneficiary's own edge must be untouched by the allocation.
-    const [topEdge] = await db
+    // Only the direct edge carries a `referrals` row for this investor.
+    const [upperEdge] = await db
       .select()
       .from(t.referrals)
-      .where(eq(t.referrals.referredUserId, middle));
-    assert.equal(topEdge.investedAmount, 0, "the grandparent's edge is not the investor's");
+      .where(eq(t.referrals.referredUserId, d));
+    assert.equal(upperEdge.investedAmount, 0, "an upper edge is not the investor's");
   });
 
-  test("a referrer is promoted once they meet both VIP requirements", async () => {
-    const [levels] = await Promise.all([
-      db
-        .select({
-          id: t.vipLevels.id,
-          referrals: t.vipLevels.requiredActiveReferrals,
-          volume: t.vipLevels.requiredTeamVolumeUsdt,
-          sortOrder: t.vipLevels.sortOrder,
-        })
-        .from(t.vipLevels)
-        .orderBy(t.vipLevels.sortOrder),
-    ]);
-    const second = levels[1];
-    assert.ok(second, "there is a level above the entry one");
-
+  test("referral activity never changes an account's level", async () => {
     const referrer = await makeUser("vip1");
-
-    /*
-     * Enough referrals and enough volume to clear the second level's *both*
-     * requirements. The thresholds are read from the table rather than
-     * restated, so changing the configuration changes the test with it.
-     */
-    const investors: string[] = [];
-    for (let i = 0; i < second.referrals; i += 1) {
+    for (let i = 0; i < 3; i += 1) {
       const investor = await makeUser();
       await link(referrer, investor);
-      investors.push(investor);
+      await fund(investor, "1000");
+      await createInvestment({ userId: investor, planId, amount: decimal("900") }, OPERATOR);
     }
-
-    const each = Math.ceil(second.volume / Math.max(second.referrals, 1));
-    for (const investor of investors) {
-      await creditWallet(
-        {
-          userId: investor,
-          amount: decimal(String(each * 2)),
-          description: "Test float",
-          type: "deposit",
-        },
-        OPERATOR,
-      );
-      await createInvestment(
-        { userId: investor, planId, amount: decimal(String(each)) },
-        OPERATOR,
-      );
-    }
-
     const [after] = await db
       .select({ vipLevel: t.users.vipLevel })
       .from(t.users)
       .where(eq(t.users.id, referrer));
+    assert.equal(after.vipLevel, "vip1", "no promotion by referral count or volume");
+    const entries = await commissionFor(referrer);
+    assert.ok(entries.every((entry) => entry.tier === 1), "every direct referral is VIP 1");
+  });
 
-    assert.notEqual(
-      after.vipLevel,
-      "vip1",
-      "meeting both thresholds promotes the referrer",
-    );
+  test("changing the rates reaches new allocations only", async () => {
+    const referrer = await makeUser();
+    const investor = await makeUser();
+    await link(referrer, investor);
+    await fund(investor, "2000");
+
+    const [settings] = await db
+      .select({ referrals: t.platformSettings.referrals })
+      .from(t.platformSettings)
+      .where(eq(t.platformSettings.id, "default"));
+    assert.ok(settings, "platform settings exist");
+    const [vip1] = await depthRates();
+
+    await createInvestment({ userId: investor, planId, amount: decimal("500") }, OPERATOR);
+    try {
+      await db
+        .update(t.platformSettings)
+        .set({ referrals: { ...settings.referrals, depthRatesPercent: [10, 5, 2] } })
+        .where(eq(t.platformSettings.id, "default"));
+      await createInvestment({ userId: investor, planId, amount: decimal("500") }, OPERATOR);
+    } finally {
+      await db
+        .update(t.platformSettings)
+        .set({ referrals: settings.referrals })
+        .where(eq(t.platformSettings.id, "default"));
+    }
+
+    const amounts = (await commissionFor(referrer)).map((entry) => entry.amountUsdt).sort();
+    assert.deepEqual(amounts, [500 * (vip1 / 100), 50].sort(), "the first entry kept its amount");
   });
 
   test("releasing a commission credits the wallet exactly once", async () => {

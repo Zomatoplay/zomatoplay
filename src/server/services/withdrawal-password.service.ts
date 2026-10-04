@@ -13,6 +13,7 @@ import {
 import { hashPassword, verifyPassword } from "../auth/password-hash";
 import { resilientRead } from "../database";
 import { mutate, withReason, type Actor } from "../write";
+import { notifyUser } from "./notify";
 
 /**
  * The withdrawal password: a second secret, separate from sign-in, required to
@@ -88,6 +89,14 @@ export async function createWithdrawalPassword(
         "A withdrawal password is already set. To change it, contact support.",
       );
     }
+    await notifyUser(tx, {
+      userId: request.userId,
+      category: "withdrawal",
+      title: "Withdrawal password created",
+      body: "A withdrawal password was set on your account. If this wasn't you, contact support immediately.",
+      now,
+      essential: true,
+    });
   });
 }
 
@@ -136,6 +145,16 @@ export async function checkWithdrawalPassword(
       .update(t.withdrawalPasswords)
       .set({ failedAttempts: lock ? 0 : failures, lockedUntil: until, updatedAt: now })
       .where(eq(t.withdrawalPasswords.userId, userId));
+    if (lock) {
+      await notifyUser(tx, {
+        userId,
+        category: "withdrawal",
+        title: "Withdrawals locked",
+        body: `Too many incorrect withdrawal passwords were entered, so withdrawals are locked for ${WITHDRAWAL_PASSWORD_LOCK_MINUTES} minutes. If this wasn't you, contact support.`,
+        now,
+        essential: true,
+      });
+    }
     return lock
       ? { kind: "locked" as const, until: until as Date }
       : { kind: "wrong" as const, remaining: WITHDRAWAL_PASSWORD_MAX_ATTEMPTS - failures };
@@ -174,7 +193,7 @@ export async function resetWithdrawalPassword(
   if (actor.kind !== "agent") {
     throw new WithdrawalPasswordError("Only an operator can reset a withdrawal password.");
   }
-  await mutate(actor, async ({ tx, audit }) => {
+  await mutate(actor, async ({ tx, now, audit }) => {
     const [user] = await tx
       .select({ id: t.users.id, fullName: t.users.fullName, displayId: t.users.displayId })
       .from(t.users)
@@ -189,6 +208,14 @@ export async function resetWithdrawalPassword(
     if (removed.length === 0) {
       throw new WithdrawalPasswordError("This customer has no withdrawal password to reset.");
     }
+    await notifyUser(tx, {
+      userId: user.id,
+      category: "withdrawal",
+      title: "Withdrawal password reset",
+      body: "Support reset your withdrawal password. Create a new one in Settings → Security before your next withdrawal.",
+      now,
+      essential: true,
+    });
 
     audit({
       action: "withdrawal_password_reset",

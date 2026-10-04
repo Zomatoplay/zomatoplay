@@ -377,7 +377,8 @@ export interface CommissionEntry {
   referralName: string;
   date: string;
   amount: number;
-  tier: 1 | 2;
+  /** Referral depth that earned it: VIP 1, 2 or 3. */
+  tier: 1 | 2 | 3;
   sourcePlan: string;
 }
 

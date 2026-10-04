@@ -12,10 +12,12 @@ import { resilientRead } from "../database";
 import { SUPPORT_EMAIL } from "@/constants/app";
 import { resolvePlatformFinance, type PlatformFinance } from "@/lib/platform-finance";
 import { setFxRates } from "@/lib/currency";
+import { resolveReferralDepthRates, type ReferralDepthRates } from "@/lib/referral-rates";
 import { parseSupportEmail, telegramSupportUrl } from "@/lib/support";
 
 import {
   findFinanceSettings,
+  findReferralDepthRates,
   findSupportEmail,
   findSupportTelegram,
   listDepositNetworks,
@@ -130,6 +132,16 @@ export async function getDepositNetworks(): Promise<DepositNetwork[]> {
 
 export async function getVipLevels(): Promise<VipLevel[]> {
   return cachedCatalogueRead("vip-levels", listVipLevels, () => seedVipLevels);
+}
+
+/**
+ * The commission each referral depth earns (VIP 1 / 2 / 3), for display. The
+ * same setting `accrueReferralCommission` reads, so the page cannot quote a
+ * rate the backend does not pay; saving settings clears the cache.
+ */
+export async function getReferralDepthRates(): Promise<ReferralDepthRates> {
+  const stored = await cachedCatalogueRead("referral-depth-rates", findReferralDepthRates, () => null);
+  return resolveReferralDepthRates(stored);
 }
 
 /**

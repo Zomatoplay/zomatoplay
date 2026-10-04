@@ -135,9 +135,6 @@ function UserDetail({ userId }: { userId: string }) {
               <div className="mt-2.5 flex flex-wrap gap-1.5">
                 <AdminStatusBadge kind="user" status={user.status} />
                 <AdminStatusBadge kind="kyc" status={reviewStatus(user.kycStatus)} />
-                <Badge variant="outline">
-                  {user.vipLevel.replace("vip", "VIP ")}
-                </Badge>
                 {user.restrictions.accountFrozen ? (
                   <Badge variant="negative">Account frozen</Badge>
                 ) : null}

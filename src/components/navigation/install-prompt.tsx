@@ -95,6 +95,10 @@ export function InstallPrompt() {
     const onBeforeInstall = (event: Event) => {
       event.preventDefault();
       deferred.current = event as BeforeInstallPromptEvent;
+      // Chromium only fires this for an app that is NOT installed: one that
+      // was installed and then removed becomes eligible for reminders again.
+      const current = readState();
+      if (current.installed) writeState({ ...current, installed: false });
       offer("chromium");
     };
     const onInstalled = () => {

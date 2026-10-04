@@ -204,6 +204,33 @@ export interface KycDocument {
   pages: number;
 }
 
+/** Whether a KYC photo reached private storage. */
+export type KycPhotoUploadStatus = "stored" | "failed" | "not_provided";
+
+/** One upload attempt, as the customer's browser and the server saw it. */
+export interface KycPhotoUploadAttempt {
+  at: string;
+  outcome: "stored" | "failed";
+  /** Why it failed, in an operator's words; null on success. */
+  hint: string | null;
+  /** The correlation id the failure was logged under, when there is one. */
+  reference: string | null;
+}
+
+export interface KycPhotoUpload {
+  status: KycPhotoUploadStatus;
+  /** Why the photo is not stored. Null when stored or not provided. */
+  reason: string | null;
+  attempts: KycPhotoUploadAttempt[];
+  /** Times the customer removed or replaced a chosen photo before submitting. */
+  replaced: number;
+}
+
+export interface KycPhotoUploads {
+  document: KycPhotoUpload;
+  selfie: KycPhotoUpload;
+}
+
 export interface KycInternalNote {
   id: string;
   author: string;
@@ -236,6 +263,8 @@ export interface KycSubmission {
   notes: KycInternalNote[];
   /** Automated risk signals a provider would return. */
   riskFlags: string[];
+  /** Photo upload outcomes; null on cases submitted before they were recorded. */
+  photoUploads?: KycPhotoUploads | null;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -478,7 +507,8 @@ export interface AdminCommissionEntry {
   beneficiaryName: string;
   /** Whose allocation generated it. */
   sourceUserName: string;
-  tier: 1 | 2;
+  /** Referral depth that earned it: VIP 1, 2 or 3. */
+  tier: 1 | 2 | 3;
   amountUsdt: number;
   sourcePlanName: string;
   createdAt: string;
@@ -828,8 +858,14 @@ export interface PlatformSettings {
   };
   referrals: {
     programmeEnabled: boolean;
-    /** Commission percentages and thresholds stay in `@/data/referrals`. */
     payoutDelayDays: number;
+    /**
+     * Commission by referral depth — VIP 1, VIP 2, VIP 3 — in percent of the
+     * referred person's allocation (`@/lib/referral-rates`). Optional because
+     * rows saved before it existed lack it; readers resolve it to 8 / 5 / 2.
+     */
+    depthRatesPercent?: [number, number, number];
+    /** No longer read: commission always reaches three levels (a 0% rate stops one). */
     maxTiers: 1 | 2;
   };
   security: {

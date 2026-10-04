@@ -18,6 +18,8 @@ import { getTronConfig, isTronConfigured } from "../tron/config";
 import { applyLedgerEntry, ensureWallet } from "../repositories/wallet.repository";
 import { fromDatabase, resilientRead } from "../database";
 import { mutate, newId, withReason, SYSTEM_ACTOR, type Actor } from "../write";
+import { formatUsdt } from "@/lib/currency";
+import { notifyUser } from "./notify";
 
 /**
  * Deposits: recording what the chain shows, and attributing it to an account.
@@ -310,6 +312,7 @@ async function attributeConfirmedDeposit(
   if (closed.length === 0) {
     throw new DepositError("That deposit request changed while it was being credited.");
   }
+  await notifyDepositCredited(tx, user.id, Number(transfer.amount), now);
 
   audit({
     action: "deposit_credited",
@@ -491,7 +494,8 @@ export async function assignDepositToUser(
         })
         .where(eq(t.depositRequests.id, own.id));
     }
-    const others = claims.filter((claim) => claim.userId !== user.id).map((claim) => claim.id);
+    const otherClaims = claims.filter((claim) => claim.userId !== user.id);
+    const others = otherClaims.map((claim) => claim.id);
     if (others.length > 0) {
       await tx
         .update(t.depositRequests)
@@ -501,7 +505,17 @@ export async function assignDepositToUser(
           updatedAt: now,
         })
         .where(inArray(t.depositRequests.id, others));
+      for (const userId of new Set(otherClaims.map((claim) => claim.userId))) {
+        await notifyUser(tx, {
+          userId,
+          category: "deposit",
+          title: "Deposit not credited",
+          body: "The transaction you submitted was reviewed and belongs to a different account, so nothing was added to your wallet.",
+          now,
+        });
+      }
     }
+    await notifyDepositCredited(tx, user.id, Number(amount), now);
 
     audit({
       action: "deposit_credited",
@@ -613,6 +627,16 @@ export async function failDeposit(
       throw new DepositError("That deposit changed while you were deciding.");
     }
 
+    if (deposit.userId) {
+      await notifyUser(tx, {
+        userId: deposit.userId,
+        category: "deposit",
+        title: "Deposit not credited",
+        body: `Your deposit was closed without being credited. Reason: ${request.reason}`,
+        now,
+      });
+    }
+
     audit({
       action: "deposit_failed",
       target: { type: "deposit", id: deposit.id, label: deposit.txHash },
@@ -679,6 +703,7 @@ export async function creditAttributedDeposit(
     if (updated.length === 0) {
       throw new DepositError("That deposit was credited by someone else just now.");
     }
+    await notifyDepositCredited(tx, deposit.userId, Number(amount), now);
 
     audit({
       action: "deposit_credited",
@@ -989,5 +1014,16 @@ export async function acknowledgeDeposit(
       .returning({ id: t.deposits.id });
 
     return { acknowledged: updated.length > 0 };
+  });
+}
+
+/** "Your deposit arrived" — written in the transaction that credited it. */
+async function notifyDepositCredited(tx: Tx, userId: string, amount: number, now: Date) {
+  await notifyUser(tx, {
+    userId,
+    category: "deposit",
+    title: "Deposit credited",
+    body: `${formatUsdt(amount)} has been added to your wallet.`,
+    now,
   });
 }

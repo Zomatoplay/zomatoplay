@@ -4,7 +4,7 @@ import { findTicketForUser } from "../repositories/tickets.repository";
 
 import { cache } from "react";
 
-import { signAvatarUrl } from "@/server/storage/avatar-store";
+import { avatarDisplayPath } from "@/server/storage/avatar-store";
 import { unstable_noStore as noStore } from "next/cache";
 
 import { getDb, isDatabaseConfigured } from "@/db";
@@ -122,12 +122,11 @@ async function read<T>(query: (db: ReturnType<typeof getDb>) => Promise<T>): Pro
 const cachedProfile = cache(async (id: string) => {
   const profile = await read((db) => findUserProfile(db, id));
   if (!profile) return profile;
-  // The onboarding photo lives in private S3: shown through a short-lived
-  // presigned link signed here (locally, no round trip). The key itself never
-  // leaves the server.
+  // The photo lives in private S3 and is shown through our own `/api/avatar`
+  // route, which reads it for the signed-in account. The key never leaves the
+  // server — only a short cache-busting fragment of it does.
   const { avatarStorageKey, ...rest } = profile;
-  const signed = await signAvatarUrl(avatarStorageKey ?? null);
-  return { ...rest, avatarUrl: signed ?? rest.avatarUrl };
+  return { ...rest, avatarUrl: avatarDisplayPath(avatarStorageKey) ?? rest.avatarUrl };
 });
 const cachedWallet = cache((id: string) => read((db) => findWalletBalance(db, id)));
 const cachedBankAccounts = cache((id: string) =>

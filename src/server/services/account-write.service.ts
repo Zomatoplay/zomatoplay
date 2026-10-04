@@ -9,6 +9,7 @@ import type { AdminUserRestrictions, AdminUserStatus } from "@/types/admin";
 
 import { applyLedgerEntry, ensureWallet } from "../repositories/wallet.repository";
 import { mutate, newId, withReason, SYSTEM_ACTOR, type Actor } from "../write";
+import { notifyUser } from "./notify";
 
 /**
  * Writes against an account: profile, status, verification, notifications,
@@ -393,6 +394,16 @@ export async function revokeDeviceSessions(
         location: "Unknown",
         createdAt: now,
         outcome: "success",
+      });
+      await notifyUser(tx, {
+        userId: request.userId,
+        category: "announcement",
+        title: request.sessionId ? "A device was signed out" : "Signed out of all devices",
+        body: request.sessionId
+          ? "One of your device sessions was ended."
+          : "Every device signed in to your account was signed out. Sign in again to continue.",
+        now,
+        essential: true,
       });
     }
 

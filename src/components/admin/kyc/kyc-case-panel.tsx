@@ -36,8 +36,8 @@ import {
   signKycDocumentAction,
 } from "@/app/admin/actions";
 import { cn } from "@/lib/utils";
-import type { KycDocumentType, KycSubmission } from "@/types/admin";
-import { formatDate, formatDateTime } from "@/utils/format";
+import type { KycDocumentType, KycPhotoUpload, KycSubmission } from "@/types/admin";
+import { formatDate, formatDateTime, formatDateTimeUtc } from "@/utils/format";
 
 /**
  * A single KYC case: declared details, documents, automated flags, reviewer
@@ -68,6 +68,8 @@ export const RISK_FLAG_LABELS: Record<string, string> = {
   documents_not_provided: "No documents attached",
   no_document_uploaded: "No identity document uploaded",
   no_live_photo: "No live photo uploaded",
+  document_upload_failed: "Document photo did not reach storage",
+  live_photo_upload_failed: "Live photo did not reach storage",
 };
 
 /** The flag `submitKyc` sets when no provider was there to run a check. */
@@ -277,7 +279,7 @@ export function KycCasePanel({
         title="Documents"
         description="Held in private storage. Opening one mints a link that expires in two minutes."
       >
-        {submission.documents.length === 0 ? (
+        {submission.documents.length === 0 && !submission.photoUploads ? (
           /*
            * Only cases submitted before both photos became mandatory can be
            * empty. Said plainly, so a reviewer never assumes the documents
@@ -290,6 +292,11 @@ export function KycCasePanel({
             It was submitted before an identity document and a live photo
             were required. Request a resubmission rather than approving it
             on declared details alone.
+          </p>
+        ) : null}
+        {submission.documents.length === 0 && submission.photoUploads ? (
+          <p className="text-sm text-muted-foreground">
+            No file is stored for this case — see Photo uploads below for why.
           </p>
         ) : null}
         <ul className="grid gap-2 sm:grid-cols-2">
@@ -338,6 +345,8 @@ export function KycCasePanel({
           ))}
         </ul>
       </DetailCard>
+
+      <PhotoUploadsCard submission={submission} />
 
       <DetailCard
         title="Internal notes"
@@ -544,5 +553,103 @@ export function KycCasePanel({
         }}
       />
     </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Whether each photo reached storage, and if not, why — so a reviewer can tell
+ * "received, photo failed to upload" from "photo stored" from "not provided".
+ * The submission itself is always kept; a failed photo never discards it.
+ * Cases from before this was recorded show what the document rows say.
+ */
+function PhotoUploadsCard({ submission }: { submission: KycSubmission }) {
+  const recorded = submission.photoUploads ?? null;
+  const fallback = (label: string): KycPhotoUpload => ({
+    status: submission.documents.some((d) => d.label === label && d.hasFile) ? "stored" : "not_provided",
+    reason: null,
+    attempts: [],
+    replaced: 0,
+  });
+  const rows: { label: string; upload: KycPhotoUpload }[] = [
+    { label: "Document photo", upload: recorded?.document ?? fallback("Identity document") },
+    { label: "Live photo", upload: recorded?.selfie ?? fallback("Selfie capture") },
+  ];
+  const statusText: Record<KycPhotoUpload["status"], string> = {
+    stored: "Stored",
+    failed: "Not stored — upload failed",
+    not_provided: "Not provided",
+  };
+
+  return (
+    <DetailCard
+      title="Photo uploads"
+      description={
+        recorded
+          ? "The submission was received either way. A photo that failed to upload is missing from storage, not from the case."
+          : "Upload attempts were not recorded for this case (submitted before tracking began)."
+      }
+    >
+      <ul className="grid gap-2 sm:grid-cols-2">
+        {rows.map(({ label, upload }) => {
+          const failures = upload.attempts.filter((a) => a.outcome === "failed").length;
+          const last = upload.attempts.at(-1);
+          return (
+            <li key={label} className="space-y-2 rounded-xl border border-border p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-sm font-medium">{label}</span>
+                <Badge
+                  variant={
+                    upload.status === "stored"
+                      ? "brand"
+                      : upload.status === "failed"
+                        ? "negative"
+                        : "outline"
+                  }
+                >
+                  {statusText[upload.status]}
+                </Badge>
+              </div>
+              {upload.reason ? (
+                <p className="text-xs leading-relaxed text-destructive">{upload.reason}</p>
+              ) : null}
+              {recorded ? (
+                <p className="tabular text-xs text-muted-foreground">
+                  {upload.attempts.length} upload attempt{upload.attempts.length === 1 ? "" : "s"}
+                  {failures > 0 ? ` · ${failures} failed` : ""}
+                  {upload.replaced > 0
+                    ? ` · photo replaced or removed ${upload.replaced}×`
+                    : ""}
+                  {last ? ` · last ${formatDateTimeUtc(last.at)}` : ""}
+                </p>
+              ) : null}
+              {upload.attempts.length > 0 ? (
+                <ol className="space-y-1 border-t border-border/60 pt-2">
+                  {upload.attempts.map((attempt, index) => (
+                    <li key={index} className="text-xs leading-relaxed text-muted-foreground">
+                      <span className="tabular">{formatDateTimeUtc(attempt.at)}</span>
+                      {" · "}
+                      <span
+                        className={cn(
+                          "font-medium",
+                          attempt.outcome === "stored" ? "text-foreground" : "text-destructive",
+                        )}
+                      >
+                        {attempt.outcome === "stored" ? "Uploaded" : "Failed"}
+                      </span>
+                      {attempt.hint ? ` — ${attempt.hint}` : ""}
+                      {attempt.reference ? (
+                        <span className="tabular"> (ref {attempt.reference})</span>
+                      ) : null}
+                    </li>
+                  ))}
+                </ol>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+    </DetailCard>
   );
 }

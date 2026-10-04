@@ -5,6 +5,7 @@ import { headers } from "next/headers";
 
 import * as t from "@/db/schema";
 import { mutate, newId, SYSTEM_ACTOR } from "@/server/write";
+import { notifyUser } from "@/server/services/notify";
 
 /**
  * What a successful sign-in leaves behind.
@@ -136,6 +137,16 @@ export async function recordSignIn(userId: string): Promise<void> {
         createdAt: now,
         outcome: "success",
       });
+
+      // Inside this best-effort write, so it can never fail a sign-in.
+      await notifyUser(tx, {
+        userId,
+        category: "announcement",
+        title: "New sign-in",
+        body: `Your account was signed in on ${fingerprint.browser} (${fingerprint.os}). If this wasn't you, contact support.`,
+        now,
+        essential: true,
+      });
     });
   } catch {
     // See above: the sign-in stands.
@@ -163,6 +174,14 @@ export async function recordSecurityEvent(input: {
         location: UNKNOWN_LOCATION,
         createdAt: now,
         outcome: input.outcome ?? "success",
+      });
+      await notifyUser(tx, {
+        userId: input.userId,
+        category: "announcement",
+        title: "Security setting changed",
+        body: `${input.description}. If this wasn't you, contact support.`,
+        now,
+        essential: true,
       });
     });
   } catch {

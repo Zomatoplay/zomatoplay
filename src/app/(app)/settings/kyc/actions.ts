@@ -21,6 +21,9 @@ import { traceAction } from "@/server/trace-action";
 import {
   kycFileRefusal,
   kycFileReferencesRefusal,
+  photoOutcome,
+  sanitizeUploadReport,
+  type KycUploadReportInput,
 } from "@/server/services/kyc-policy";
 import {
   KycError,
@@ -99,8 +102,11 @@ export interface KycSubmissionInput {
   documentNumber: string;
 
   /*
-   * BOTH FILES ARE OPTIONAL (`@/server/services/kyc-policy`), but one that is
-   * referenced must be a real upload.
+   * BOTH PHOTOS ARE REQUIRED INPUT when a document store is configured, but a
+   * photo that failed to reach storage does not fail the submission: the
+   * browser reports its attempts in `uploadReport` and the case records the
+   * failure for the reviewer (`@/server/services/kyc-policy`). A file that IS
+   * referenced must be a real upload, or it is recorded as not verified.
    *
    * Each is a storage key the server issued for this account and this kind of
    * file, plus the display filename. The key is checked against the session's
@@ -116,6 +122,8 @@ export interface KycSubmissionInput {
   documentPath?: string;
   selfieFileName?: string;
   selfiePath?: string;
+  /** The browser's upload attempts per photo — diagnostics, never proof. */
+  uploadReport?: { document?: KycUploadReportInput; selfie?: KycUploadReportInput };
 }
 
 /**
@@ -187,78 +195,93 @@ async function resolveKycSubmission(
   }
 
   /* ---------------------------------------------------------------- */
-  /* Files — each optional, but a referenced file must be a real upload */
+  /* Photos — required input; a storage failure is recorded, not fatal  */
   /* ---------------------------------------------------------------- */
   const malformed = kycFileReferencesRefusal(input);
   if (malformed) return reject(malformed, correlationId);
   const hasDocument = Boolean(input.documentPath?.trim());
   const hasSelfie = Boolean(input.selfiePath?.trim());
+  const now = new Date();
+  const documentReport = sanitizeUploadReport(input.uploadReport?.document, now);
+  const selfieReport = sanitizeUploadReport(input.uploadReport?.selfie, now);
 
-  // The browser's own figures, refused early when they are already wrong.
-  // The authoritative numbers come back from storage below.
-  if (hasDocument && (input.documentByteSize !== undefined || input.documentMimeType !== undefined)) {
-    const claimed = kycFileRefusal("document", {
-      contentType: String(input.documentMimeType ?? ""),
-      byteSize: Number(input.documentByteSize),
-    });
-    if (claimed) return reject(claimed, correlationId);
+  // With a document store, both photos must have been provided: uploaded, or
+  // at least attempted. Without one the photo steps are not offered at all.
+  if (kycUploadModeFor(account) !== "unavailable") {
+    if (!hasDocument && documentReport.attempts.length === 0) {
+      return reject("Add a photo of your identity document.", correlationId);
+    }
+    if (!hasSelfie && selfieReport.attempts.length === 0) {
+      return reject("Take a live photo of yourself.", correlationId);
+    }
   }
 
   /*
-   * EVERY UPLOAD IS VERIFIED BEFORE ANYTHING IS WRITTEN.
+   * EVERY REFERENCED UPLOAD IS VERIFIED BEFORE ANYTHING CLAIMS IT EXISTS.
    *
    * Each object must exist, belong to *this* account's prefix for *its* kind,
    * and be a type and size the policy accepts — as storage recorded them, not
-   * as the file picker reported. A failure refuses the whole submission.
+   * as the file picker reported. A photo that fails this is recorded as not
+   * stored, with the reason, and the submission goes ahead without it.
    */
-  let document: KycUploadedDocument | null = null;
-  let selfie: KycUploadedDocument | null = null;
-  try {
-    const [documentObject, selfieObject] = await Promise.all([
-      hasDocument ? verifyOwnKycUpload(account, String(input.documentPath), "document") : null,
-      hasSelfie ? verifyOwnKycUpload(account, String(input.selfiePath), "selfie") : null,
-    ]);
-
-    const refusal =
-      (documentObject ? kycFileRefusal("document", documentObject) : null) ??
-      (selfieObject ? kycFileRefusal("selfie", selfieObject) : null);
-    if (refusal) return reject(refusal, correlationId);
-
-    if (documentObject) {
-      document = {
-        fileName: safeFileName(input.documentFileName ?? "", "document"),
-        path: documentObject.path,
-        byteSize: documentObject.byteSize,
-        mimeType: documentObject.contentType,
-        storageBackend: documentObject.backend,
+  const verifyPhoto = async (
+    kind: "document" | "selfie",
+  ): Promise<{ file: KycUploadedDocument | null; verified: true | string | null }> => {
+    const path = kind === "document" ? input.documentPath : input.selfiePath;
+    if (!path?.trim()) return { file: null, verified: null };
+    try {
+      if (kind === "document" && (input.documentByteSize !== undefined || input.documentMimeType !== undefined)) {
+        const claimed = kycFileRefusal("document", {
+          contentType: String(input.documentMimeType ?? ""),
+          byteSize: Number(input.documentByteSize),
+        });
+        if (claimed) return { file: null, verified: claimed };
+      }
+      const object = await verifyOwnKycUpload(account, String(path), kind);
+      const refusal = kycFileRefusal(kind, object);
+      if (refusal) return { file: null, verified: refusal };
+      return {
+        verified: true,
+        file: {
+          fileName: safeFileName(
+            (kind === "document" ? input.documentFileName : input.selfieFileName) ?? "",
+            kind,
+          ),
+          path: object.path,
+          byteSize: object.byteSize,
+          mimeType: object.contentType,
+          storageBackend: object.backend,
+        },
+      };
+    } catch (error) {
+      return {
+        file: null,
+        verified:
+          error instanceof KycStorageError ? error.message : "Storage could not be checked.",
       };
     }
-    if (selfieObject) {
-      selfie = {
-        fileName: safeFileName(input.selfieFileName ?? "", "selfie"),
-        path: selfieObject.path,
-        byteSize: selfieObject.byteSize,
-        mimeType: selfieObject.contentType,
-        storageBackend: selfieObject.backend,
-      };
-    }
-  } catch (error) {
+  };
+  const [documentCheck, selfieCheck] = await Promise.all([
+    verifyPhoto("document"),
+    verifyPhoto("selfie"),
+  ]);
+  const document = documentCheck.file;
+  const selfie = selfieCheck.file;
+  const photoUploads = {
+    document: photoOutcome(documentReport, documentCheck.verified),
+    selfie: photoOutcome(selfieReport, selfieCheck.verified),
+  };
+  for (const kind of ["document", "selfie"] as const) {
+    if (photoUploads[kind].status !== "failed") continue;
+    // Kind and reason only: never the key, the filename or the number.
     recordPipelineEvent({
       pipeline: "kyc",
-      operation: "kyc.submit.upload_rejected",
+      operation: "kyc.submit.photo_not_stored",
       status: "failed",
-      message: "An uploaded document could not be verified",
+      message: `KYC ${kind} photo not stored; submission kept: ${photoUploads[kind].reason}`,
       userId: account.userId,
-      errorMessage: describeError(error),
+      metadata: { kind, attempts: photoUploads[kind].attempts.length },
     });
-    return error instanceof KycStorageError
-      ? { ok: false, correlationId, message: error.message }
-      : {
-          ok: false,
-          correlationId,
-          reference: correlationId,
-          message: "Your photos could not be checked. Remove them and submit, or try again.",
-        };
   }
 
   const actor: Actor = {
@@ -298,6 +321,7 @@ async function resolveKycSubmission(
             documentNumberMasked: maskDocumentNumber(documentNumber),
             document,
             selfie,
+            photoUploads,
           },
           actor,
         ),

@@ -37,6 +37,23 @@ export async function listKycSubmissions(
 }
 
 /**
+ * Every verification case of one account, newest first — the CRM's user
+ * detail KYC tab. Same detail as the queue (documents, notes, photo uploads).
+ */
+export async function listKycSubmissionsForUser(
+  db: Database,
+  userId: string,
+): Promise<KycSubmission[]> {
+  const submissions = await db
+    .select({ submission: schema.kycSubmissions, user: schema.users })
+    .from(schema.kycSubmissions)
+    .innerJoin(schema.users, eq(schema.users.id, schema.kycSubmissions.userId))
+    .where(eq(schema.kycSubmissions.userId, userId))
+    .orderBy(desc(schema.kycSubmissions.submittedAt));
+  return attachKycDetail(db, submissions);
+}
+
+/**
  * The signed-in account's own latest verification case.
  *
  * **Scoped by `userId`, always.** This is the only KYC read the user
@@ -63,6 +80,7 @@ export async function findOwnKycCase(
       // and a live photo are on file rather than implying one was checked.
       documentFiles: sql<number>`(select count(*)::int from ${schema.kycDocuments} d where d.submission_id = ${schema.kycSubmissions.id} and d.label = 'Identity document')`,
       selfieFiles: sql<number>`(select count(*)::int from ${schema.kycDocuments} d where d.submission_id = ${schema.kycSubmissions.id} and d.label = 'Selfie capture')`,
+      photoUploads: schema.kycSubmissions.photoUploads,
     })
     .from(schema.kycSubmissions)
     .where(eq(schema.kycSubmissions.userId, userId))
@@ -78,8 +96,10 @@ export async function findOwnKycCase(
     rejectionReason: row.rejectionReason,
     submittedAt: row.submittedAt.toISOString(),
     reviewedAt: row.reviewedAt?.toISOString() ?? null,
-    hasDocument: Number(row.documentFiles) > 0,
-    hasSelfie: Number(row.selfieFiles) > 0,
+    // A photo the customer provided that failed to reach storage still counts
+    // as provided to them: the storage problem is ours, shown to the reviewer.
+    hasDocument: Number(row.documentFiles) > 0 || row.photoUploads?.document.status === "failed",
+    hasSelfie: Number(row.selfieFiles) > 0 || row.photoUploads?.selfie.status === "failed",
   };
 }
 
@@ -90,7 +110,7 @@ export interface OwnKycCase {
   rejectionReason: string | null;
   submittedAt: string;
   reviewedAt: string | null;
-  /** Whether that submission carried an uploaded identity document. */
+  /** Whether that submission carried an identity document photo. */
   hasDocument: boolean;
   /** Whether it carried a live photo. */
   hasSelfie: boolean;

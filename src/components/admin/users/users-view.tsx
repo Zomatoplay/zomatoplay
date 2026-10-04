@@ -187,16 +187,6 @@ export function UsersBrowser({
       cell: (user) => formatUsdt(user.totals.totalWithdrawn, { withSymbol: false }),
     },
     {
-      id: "vip",
-      header: "VIP",
-      hideBelow: "lg",
-      cell: (user) => (
-        <span className="whitespace-nowrap text-sm uppercase">
-          {user.vipLevel.replace("vip", "VIP ")}
-        </span>
-      ),
-    },
-    {
       id: "referrals",
       header: "Referrals",
       numeric: true,

@@ -60,7 +60,6 @@ import {
 } from "@/components/ui/sheet";
 import { depositNetworkLabels } from "@/data/admin/deposits";
 import { rewardFrequencyLabels } from "@/data/plans";
-import { getVipLevel } from "@/data/referrals";
 import { canManage } from "@/lib/admin-permissions";
 import { useAdminStore } from "@/lib/admin-store";
 import { useAdminAction } from "@/components/admin/shared/use-admin-action";
@@ -91,7 +90,6 @@ export function OverviewPanel({ user }: { user: AdminUser }) {
   const referral = referralAccounts.find(
     (account) => account.userId === user.id,
   );
-  const vip = getVipLevel(user.vipLevel);
 
   return (
     <div className="grid gap-3 lg:grid-cols-2">
@@ -173,14 +171,6 @@ export function OverviewPanel({ user }: { user: AdminUser }) {
                   Joined directly
                 </span>
               )}
-            </DetailRow>
-            <DetailRow label="VIP level">
-              {vip?.name ?? user.vipLevel.toUpperCase()}
-              <span className="ml-2 font-normal text-muted-foreground">
-                {vip
-                  ? `${vip.tier1CommissionPercent}% tier 1 · ${vip.tier2CommissionPercent}% tier 2`
-                  : null}
-              </span>
             </DetailRow>
             <DetailRow label="Referrals">
               <span className="tabular">{user.referralCount}</span>
@@ -921,7 +911,6 @@ export function ReferralsPanel({ user }: { user: AdminUser }) {
   const commissions = commissionLedger.filter(
     (entry) => entry.beneficiaryUserId === user.id,
   );
-  const vip = getVipLevel(user.vipLevel);
 
   return (
     <div className="space-y-3">
@@ -930,19 +919,10 @@ export function ReferralsPanel({ user }: { user: AdminUser }) {
           <DetailRow label="Referral code">
             <span className="tabular">{user.referralCode}</span>
           </DetailRow>
-          <DetailRow label="VIP level">
-            {vip?.name ?? user.vipLevel.toUpperCase()}
-          </DetailRow>
-          <DetailRow label="Tier 1 commission">
-            {vip ? `${vip.tier1CommissionPercent}%` : "—"}
-          </DetailRow>
-          <DetailRow label="Tier 2 commission">
-            {vip ? `${vip.tier2CommissionPercent}%` : "—"}
-          </DetailRow>
-          <DetailRow label="Direct referrals">
+          <DetailRow label="Direct referrals (VIP 1)">
             <span className="tabular">{account?.directReferrals ?? 0}</span>
           </DetailRow>
-          <DetailRow label="Second-tier referrals">
+          <DetailRow label="Second-level referrals (VIP 2)">
             <span className="tabular">{account?.indirectReferrals ?? 0}</span>
           </DetailRow>
           <DetailRow label="Active referrals">
@@ -983,7 +963,7 @@ export function ReferralsPanel({ user }: { user: AdminUser }) {
                     From {entry.sourceUserName}
                   </p>
                   <p className="tabular text-xs text-muted-foreground">
-                    Tier {entry.tier} · {entry.sourcePlanName} ·{" "}
+                    VIP {entry.tier} · {entry.sourcePlanName} ·{" "}
                     {formatDate(entry.createdAt)}
                   </p>
                 </div>

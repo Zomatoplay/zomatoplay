@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
   BadgeCheck,
+  CalendarDays,
   Camera,
   Check,
   Clock,
@@ -24,7 +25,11 @@ import { Label } from "@/components/ui/label";
 import { usePrototypeStore } from "@/lib/prototype-store";
 import {
   dateOfBirthRefusal,
+  defaultPickerBirthDate,
+  displayDateFromIso,
   documentNumberRefusal,
+  formatDobInput,
+  isoFromDisplayDate,
   KYC_DOCUMENT_TYPES,
   latestAdultBirthDate,
   type KycDocumentType,
@@ -45,8 +50,7 @@ import {
 } from "./kyc-capture";
 
 /**
- * Identity verification: details → document photo (optional) → live photo
- * (optional) → review.
+ * Identity verification: details → document photo → live photo → submit.
  *
  * WHAT IS TRUE HERE
  * -----------------
@@ -56,10 +60,13 @@ import {
  * - Mobile, gender and email are NOT asked again: they are the profile's, set
  *   at onboarding. A verified mobile number is still required, and the screen
  *   says so only when it is missing.
- * - The two photos are optional. A file that IS chosen is uploaded to private
- *   storage before Submit, and the screen never treats a selected file as an
- *   uploaded one. With no document store configured the photo steps are not
- *   shown at all, rather than shown as unavailable.
+ * - Both photos are required (client decision, 2026-10). Each is uploaded to
+ *   private storage on Submit, retried once; if it still fails the submission
+ *   goes ahead and the case records the failure, its reason and the attempts
+ *   for the reviewer — the customer is not asked to resubmit everything over
+ *   a storage problem. The screen never claims a photo was stored; the server
+ *   decides that. With no document store configured the photo steps are not
+ *   shown at all.
  * - `livenessCheckPassed` is not a value this component can send. Nothing in
  *   this deployment performs an automated liveness check.
  * - Submitting never verifies anybody. Only a reviewer's approval does.
@@ -100,6 +107,9 @@ export function KycFlow({
    * refusal) is retried without sending the same photos again.
    */
   const uploaded = useRef(new Map<string, string>());
+  /** Every upload attempt and photo replacement, reported with the submission. */
+  const attempts = useRef<Record<PhotoKind, UploadAttempt[]>>({ document: [], selfie: [] });
+  const replaced = useRef<Record<PhotoKind, number>>({ document: 0, selfie: 0 });
   // Status only. The store is a cache of what the database said at render
   // time; it cannot change a verification state, and nothing here asks it to.
   const { kycStatus, profile } = usePrototypeStore();
@@ -107,7 +117,9 @@ export function KycFlow({
   const [pending, startTransition] = useTransition();
   const [step, setStep] = useState(0);
   const [fullName, setFullName] = useState(profile.fullName);
-  const [dob, setDob] = useState("");
+  /** As typed or picked, DD/MM/YYYY; `dob` is its ISO form ("" until complete). */
+  const [dobText, setDobText] = useState("");
+  const dob = isoFromDisplayDate(dobText);
   const [documentType, setDocumentType] = useState<KycDocumentType>("aadhaar");
   const [documentNumber, setDocumentNumber] = useState("");
   const [document, setDocument] = useState<CapturedImage | null>(null);
@@ -116,8 +128,18 @@ export function KycFlow({
   const [touched, setTouched] = useState(false);
   const [dobTouched, setDobTouched] = useState(false);
   const [numberTouched, setNumberTouched] = useState(false);
+  const [photoMissing, setPhotoMissing] = useState(false);
   // The picker's upper bound only; the server applies the same rule.
   const [maxBirthDate] = useState(() => latestAdultBirthDate());
+
+  /** Counts a removal or replacement of a chosen photo, for the reviewer. */
+  function choosePhoto(kind: PhotoKind, next: CapturedImage | null) {
+    const current = kind === "document" ? document : selfie;
+    if (current && current.previewUrl !== next?.previewUrl) replaced.current[kind] += 1;
+    setPhotoMissing(false);
+    if (kind === "document") setDocument(next);
+    else setSelfie(next);
+  }
   const documentSpec =
     KYC_DOCUMENT_TYPES.find((option) => option.id === documentType) ?? KYC_DOCUMENT_TYPES[0];
   /** Upload progress, 0–1 per file, while the photos are being sent. */
@@ -190,7 +212,12 @@ export function KycFlow({
   const current = steps[step] ?? "details";
   const isLast = step === steps.length - 1;
 
-  const dobRefusal = dateOfBirthRefusal(dob);
+  const dobRefusal =
+    dobText.trim() === ""
+      ? "Enter your date of birth."
+      : dob === ""
+        ? "Enter your date of birth as DD/MM/YYYY."
+        : dateOfBirthRefusal(dob);
   const numberRefusal = documentNumberRefusal(documentType, documentNumber);
   const showNumberError =
     numberRefusal !== null && (touched || (numberTouched && documentNumber.length > 0));
@@ -209,6 +236,10 @@ export function KycFlow({
         void startKycAction().catch(() => {});
       }
     }
+    if ((current === "document" && !document) || (current === "selfie" && !selfie)) {
+      setPhotoMissing(true);
+      return;
+    }
     if (!isLast) {
       setStep(step + 1);
       return;
@@ -221,40 +252,45 @@ export function KycFlow({
 
     startTransition(async () => {
       /*
-       * Chosen photos go up first; the submission happens only once storage
-       * has accepted them. A failed upload stops here with its own message —
-       * the details are not lost, and removing the photo lets them submit.
+       * Photos go up first, each retried once. A photo that still fails does
+       * NOT stop the submission: its attempts travel with it and the case
+       * records why it is missing (the server, not this screen, decides what
+       * was stored). Storage trouble is the platform's to resolve, not a
+       * reason to make the customer start again.
        */
-      let documentPath: string | undefined;
-      let selfiePath: string | undefined;
-      const send = async (image: CapturedImage, kind: "document" | "selfie") => {
+      const send = async (image: CapturedImage, kind: PhotoKind) => {
         const done = uploaded.current.get(image.previewUrl);
         if (done) {
           setProgress((value) => (value ? { ...value, [kind]: 1 } : value));
           return done;
         }
-        const key = await uploadKycFile(image, kind, uploadMode, (fraction) =>
-          setProgress((value) => (value ? { ...value, [kind]: fraction } : value)),
-        );
-        uploaded.current.set(image.previewUrl, key);
-        return key;
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          try {
+            const key = await uploadKycFile(image, kind, uploadMode, (fraction) =>
+              setProgress((value) => (value ? { ...value, [kind]: fraction } : value)),
+            );
+            attempts.current[kind].push({ at: new Date().toISOString(), ok: true });
+            uploaded.current.set(image.previewUrl, key);
+            return key;
+          } catch (error) {
+            attempts.current[kind].push({
+              at: new Date().toISOString(),
+              ok: false,
+              stage: error instanceof UploadError ? error.stage : "put",
+              httpStatus: error instanceof UploadError ? error.httpStatus : 0,
+              reference: error instanceof UploadError ? (error.reference ?? undefined) : undefined,
+            });
+          }
+        }
+        setProgress((value) => (value ? { ...value, [kind]: 1 } : value));
+        return undefined;
       };
-      try {
-        setProgress({ document: document ? 0 : 1, selfie: selfie ? 0 : 1 });
-        [documentPath, selfiePath] = await Promise.all([
-          document && canAttach ? send(document, "document") : undefined,
-          selfie && canAttach ? send(selfie, "selfie") : undefined,
-        ]);
-      } catch (error) {
-        toast.error(
-          error instanceof UploadError
-            ? error.message
-            : "Your photo couldn't be uploaded. Try again, or remove it and submit without it.",
-        );
-        return;
-      } finally {
-        setProgress(null);
-      }
+      setProgress({ document: document ? 0 : 1, selfie: selfie ? 0 : 1 });
+      const [documentPath, selfiePath] = await Promise.all([
+        document && canAttach ? send(document, "document") : undefined,
+        selfie && canAttach ? send(selfie, "selfie") : undefined,
+      ]);
+      setProgress(null);
 
       try {
         const result = await submitKycAction({
@@ -271,6 +307,14 @@ export function KycFlow({
               }
             : {}),
           ...(selfiePath && selfie ? { selfieFileName: selfie.fileName, selfiePath } : {}),
+          ...(canAttach
+            ? {
+                uploadReport: {
+                  document: { attempts: attempts.current.document, replaced: replaced.current.document },
+                  selfie: { attempts: attempts.current.selfie, replaced: replaced.current.selfie },
+                },
+              }
+            : {}),
         });
 
         if (!result.ok) {
@@ -294,21 +338,13 @@ export function KycFlow({
     });
   }
 
-  const optionalEmpty =
-    (current === "document" && !document) || (current === "selfie" && !selfie);
   const primaryLabel = isLast
     ? progress
       ? `Uploading… ${Math.round(((progress.document + progress.selfie) / 2) * 100)}%`
       : pending
         ? "Submitting…"
-        : current === "details"
-          ? "Submit for review"
-          : optionalEmpty
-            ? "Skip and submit"
-            : "Submit for review"
-    : optionalEmpty
-      ? "Skip"
-      : "Continue";
+        : "Submit for review"
+    : "Continue";
 
   const titles = {
     details: "Personal details",
@@ -335,12 +371,7 @@ export function KycFlow({
       <Card className="space-y-4 p-4">
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-3">
-            <h2 className="text-base font-semibold">
-              {titles[current]}
-              {current === "details" ? null : (
-                <span className="ml-1.5 text-xs font-normal text-muted-foreground">Optional</span>
-              )}
-            </h2>
+            <h2 className="text-base font-semibold">{titles[current]}</h2>
             {steps.length > 1 ? (
               <span className="tabular text-xs text-muted-foreground">
                 {step + 1} / {steps.length}
@@ -385,17 +416,13 @@ export function KycFlow({
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="kyc-dob">Date of birth</Label>
-              <Input
-                id="kyc-dob"
-                type="date"
-                autoComplete="bday"
-                min="1900-01-01"
+              <DobField
+                value={dobText}
+                iso={dob}
                 max={maxBirthDate}
-                value={dob}
-                onChange={(event) => setDob(event.target.value)}
+                onChange={setDobText}
                 onBlur={() => setDobTouched(true)}
-                aria-invalid={(touched || dobTouched) && dobRefusal ? true : undefined}
-                aria-describedby="kyc-dob-error"
+                invalid={(touched || dobTouched) && dobRefusal !== null}
               />
               {(touched || dobTouched) && dobRefusal ? (
                 <p id="kyc-dob-error" className="text-xs text-destructive">
@@ -447,7 +474,7 @@ export function KycFlow({
             ) : null}
           </div>
         ) : current === "document" ? (
-          <DocumentStep document={document} onDocument={setDocument} />
+          <DocumentStep document={document} onDocument={(value) => choosePhoto("document", value)} />
         ) : (
           <div className="space-y-3">
             <p className="text-sm leading-relaxed text-muted-foreground">
@@ -455,11 +482,18 @@ export function KycFlow({
             </p>
             <SelfieCapture
               value={selfie}
-              onCapture={setSelfie}
-              onClear={() => setSelfie(null)}
+              onCapture={(value) => choosePhoto("selfie", value)}
+              onClear={() => choosePhoto("selfie", null)}
             />
           </div>
         )}
+        {photoMissing && current !== "details" ? (
+          <p className="text-xs text-destructive" role="alert">
+            {current === "document"
+              ? "Add a photo of your document to continue."
+              : "Take a live photo to submit."}
+          </p>
+        ) : null}
       </Card>
 
       <div className="space-y-2">
@@ -478,7 +512,10 @@ export function KycFlow({
             size="lg"
             block
             disabled={pending || uploading}
-            onClick={() => setStep(step - 1)}
+            onClick={() => {
+              setPhotoMissing(false);
+              setStep(step - 1);
+            }}
           >
             Back
           </Button>
@@ -490,6 +527,90 @@ export function KycFlow({
         Your documents are used only to verify your identity and are handled under our privacy
         policy.
       </p>
+    </div>
+  );
+}
+
+type PhotoKind = "document" | "selfie";
+
+/** One upload attempt, as reported with the submission (diagnostic only). */
+interface UploadAttempt {
+  at: string;
+  ok: boolean;
+  stage?: "prepare" | "put" | "timeout";
+  httpStatus?: number;
+  reference?: string;
+}
+
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Date of birth: typed as DD/MM/YYYY (slashes inserted as digits arrive), or
+ * picked from the device's calendar. A transparent native date input sits over
+ * the calendar button, so a tap opens the OS picker on phones; `showPicker()`
+ * covers desktop browsers, where clicking the input's body does not. Empty, the
+ * calendar opens 25 years back instead of on today or 1900.
+ */
+function DobField({
+  value,
+  iso,
+  max,
+  onChange,
+  onBlur,
+  invalid,
+}: {
+  value: string;
+  iso: string;
+  max: string;
+  onChange: (display: string) => void;
+  onBlur: () => void;
+  invalid: boolean;
+}) {
+  const pickerRef = useRef<HTMLInputElement | null>(null);
+  const [pickerStart] = useState(() => defaultPickerBirthDate());
+  return (
+    <div className="relative">
+      <Input
+        id="kyc-dob"
+        inputMode="numeric"
+        autoComplete="bday"
+        placeholder="DD/MM/YYYY"
+        maxLength={10}
+        value={value}
+        onChange={(event) => onChange(formatDobInput(event.target.value))}
+        onBlur={onBlur}
+        aria-invalid={invalid ? true : undefined}
+        aria-describedby="kyc-dob-error"
+        className="pr-12"
+      />
+      <span className="absolute inset-y-0 right-0 flex w-11 items-center justify-center text-muted-foreground">
+        <CalendarDays className="size-4" aria-hidden />
+        <input
+          ref={pickerRef}
+          type="date"
+          tabIndex={-1}
+          aria-label="Choose your date of birth from a calendar"
+          min="1900-01-01"
+          max={max}
+          value={iso || pickerStart}
+          onChange={(event) => {
+            const display = displayDateFromIso(event.target.value);
+            if (display) {
+              onChange(display);
+              onBlur();
+            }
+          }}
+          onClick={() => {
+            try {
+              pickerRef.current?.showPicker?.();
+            } catch {
+              // Not allowed here (or unsupported): the tap on the input itself
+              // still opens the picker on mobile browsers.
+            }
+          }}
+          className="absolute inset-0 size-full cursor-pointer opacity-0"
+        />
+      </span>
     </div>
   );
 }

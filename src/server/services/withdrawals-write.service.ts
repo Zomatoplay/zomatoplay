@@ -7,6 +7,8 @@ import * as t from "@/db/schema";
 
 import { applyLedgerEntry, readBalance } from "../repositories/wallet.repository";
 import { mutate, newId, withReason, type Actor } from "../write";
+import { formatUsdt } from "@/lib/currency";
+import { notifyUser } from "./notify";
 
 /**
  * Withdrawals — **as database records only**.
@@ -124,6 +126,14 @@ export async function requestWithdrawal(
       buckets: { totalWithdrawn: request.quote.amountUsdt },
     });
 
+    await notifyUser(tx, {
+      userId: request.userId,
+      category: "withdrawal",
+      title: "Withdrawal requested",
+      body: `Your withdrawal of ${formatUsdt(Number(request.quote.amountUsdt))} to ${bank.bankName} ${bank.accountNumberMasked} is being reviewed. The amount is held from your available balance.`,
+      now,
+    });
+
     audit({
       action: "withdrawal_approved",
       target: { type: "withdrawal", id: withdrawalId, label: withdrawalId },
@@ -145,6 +155,10 @@ export async function approveWithdrawal(
     action: "withdrawal_approved",
     details: "Approved for payout.",
     note: request.note,
+    notification: {
+      title: "Withdrawal approved",
+      body: "Your withdrawal was approved and is queued for payout to your bank account.",
+    },
   });
 }
 
@@ -160,6 +174,10 @@ export async function markWithdrawalPaid(
     details: "Marked as paid.",
     note: request.payoutReference,
     apply: (now) => ({ settledAt: now, payoutReference: request.payoutReference ?? null }),
+    notification: {
+      title: "Withdrawal paid",
+      body: "Your withdrawal has been paid to your bank account.",
+    },
   });
 }
 
@@ -214,6 +232,14 @@ export async function rejectWithdrawal(
       buckets: { totalWithdrawn: `-${amount}` as Decimal },
     });
 
+    await notifyUser(tx, {
+      userId: withdrawal.userId,
+      category: "withdrawal",
+      title: "Withdrawal rejected",
+      body: `Your withdrawal was not approved and ${formatUsdt(Number(amount))} was returned to your available balance. Reason: ${request.reason}`,
+      now,
+    });
+
     audit({
       action: "withdrawal_rejected",
       target: { type: "withdrawal", id: withdrawal.id, label: withdrawal.id },
@@ -233,6 +259,8 @@ async function transition(
     details: string;
     note?: string;
     apply?: (now: Date) => Record<string, unknown>;
+    /** Told to the account holder when the move happens. */
+    notification?: { title: string; body: string };
   },
 ): Promise<void> {
   return mutate(actor, async ({ tx, now, audit }) => {
@@ -252,12 +280,20 @@ async function transition(
           inArray(t.withdrawals.status, options.from),
         ),
       )
-      .returning({ id: t.withdrawals.id });
+      .returning({ id: t.withdrawals.id, userId: t.withdrawals.userId });
 
     if (updated.length === 0) {
       throw new WithdrawalError(
         `That withdrawal is not in a state that can become ${options.to}.`,
       );
+    }
+    if (options.notification) {
+      await notifyUser(tx, {
+        userId: updated[0].userId,
+        category: "withdrawal",
+        ...options.notification,
+        now,
+      });
     }
 
     audit({

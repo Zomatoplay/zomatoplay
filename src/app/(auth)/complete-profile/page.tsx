@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 
 import { CompleteProfileForm } from "@/components/auth/complete-profile-form";
 import { getAuthenticatedAccount } from "@/server/auth/account";
-import { isAvatarUploadAvailable, signAvatarUrl } from "@/server/storage/avatar-store";
+import { isAvatarUploadAvailable, avatarDisplayPath } from "@/server/storage/avatar-store";
 import { maskIndianMobile } from "@/lib/phone";
 
 export const metadata: Metadata = { title: "Set up your profile" };
@@ -23,7 +23,7 @@ export default async function CompleteProfilePage() {
       initialGender={account.gender}
       initialEmail={account.email}
       avatarUploadAvailable={isAvatarUploadAvailable()}
-      initialAvatarUrl={await signAvatarUrl(account.avatarStorageKey)}
+      initialAvatarUrl={avatarDisplayPath(account.avatarStorageKey)}
     />
   );
 }

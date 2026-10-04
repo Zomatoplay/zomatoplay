@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
 import {
-  DISMISS_COOLDOWN_MS,
+  dismissCooldownMs,
   EMPTY_INSTALL_STATE,
   isAppleMobileDevice,
   parseInstallState,
@@ -26,19 +26,25 @@ describe("when to offer installation", () => {
     );
   });
 
-  test("respects 'Not now' for the cooldown, then asks again — at most three times", () => {
+  test("'Not now' waits 7, then 14, then 30 days — and always asks again", () => {
+    const day = 24 * 60 * 60 * 1000;
     let state = { ...EMPTY_INSTALL_STATE, sessions: 5 };
     state = recordDismissal(state, now);
     assert.equal(shouldOfferInstall(state, now + 1000), false, "not straight back");
-    assert.equal(shouldOfferInstall(state, now + DISMISS_COOLDOWN_MS - 1), false);
-    assert.equal(shouldOfferInstall(state, now + DISMISS_COOLDOWN_MS), true);
+    assert.equal(shouldOfferInstall(state, now + 7 * day - 1), false);
+    assert.equal(shouldOfferInstall(state, now + 7 * day), true);
 
-    state = recordDismissal(recordDismissal(state, now), now);
-    assert.equal(state.dismissals, 3);
+    state = recordDismissal(state, now);
+    assert.equal(shouldOfferInstall(state, now + 13 * day), false);
+    assert.equal(shouldOfferInstall(state, now + 14 * day), true);
+
+    for (let i = 0; i < 5; i += 1) state = recordDismissal(state, now);
+    assert.equal(dismissCooldownMs(state.dismissals), 30 * day, "the gap stops growing at 30 days");
+    assert.equal(shouldOfferInstall(state, now + 29 * day), false);
     assert.equal(
-      shouldOfferInstall(state, now + 10 * DISMISS_COOLDOWN_MS),
-      false,
-      "three dismissals and it stops asking for good",
+      shouldOfferInstall(state, now + 30 * day),
+      true,
+      "never stops for good while the app is not installed",
     );
   });
 

@@ -204,6 +204,13 @@
       "when": 1791074036962,
       "tag": "0028_admin_agent_access_code",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1791149191269,
+      "tag": "0029_kyc_photo_uploads",
+      "breakpoints": true
     }
   ]
 }

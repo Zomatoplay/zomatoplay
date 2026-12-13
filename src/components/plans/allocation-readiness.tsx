@@ -5,7 +5,7 @@ import { ArrowDownToLine, BadgeCheck, ShieldAlert } from "lucide-react";
 
 import { InfoRow } from "@/components/shared/info-row";
 import { Button } from "@/components/ui/button";
-import { formatUsdt } from "@/lib/currency";
+import { formatAmount } from "@/lib/currency";
 import { usePrototypeStore } from "@/lib/prototype-store";
 
 /**
@@ -30,7 +30,7 @@ export function AllocationReadiness() {
       <div className="divide-y divide-border rounded-2xl border border-border bg-card px-4">
         <InfoRow
           label="Available to allocate"
-          value={formatUsdt(balance.available)}
+          value={formatAmount(balance.available)}
         />
         <InfoRow
           label="Verification"
@@ -65,7 +65,7 @@ export function AllocationReadiness() {
             <Button asChild variant="outline" size="sm">
               <Link href="/wallet/deposit">
                 <ArrowDownToLine className="size-4" aria-hidden />
-                Deposit USDT
+                Add funds
               </Link>
             </Button>
           ) : null}

@@ -1,5 +1,5 @@
 import { Card } from "@/components/ui/card";
-import { formatUsdt } from "@/lib/currency";
+import { formatAmount } from "@/lib/currency";
 import { cn } from "@/lib/utils";
 import type { EarningsSummary } from "@/types";
 
@@ -35,7 +35,7 @@ export function EarningsBreakdown({
               {item.label}
             </p>
             <p className="tabular mt-1 truncate text-base font-semibold text-positive">
-              {formatUsdt(item.value, { withSymbol: false })}
+              {formatAmount(item.value, { withSymbol: false })}
             </p>
           </div>
         ))}
@@ -57,7 +57,7 @@ export function EarningsBreakdown({
                 </span>
                 <span className="shrink-0 text-right">
                   <span className="tabular block text-sm font-semibold text-foreground">
-                    {formatUsdt(row.amount, { withSymbol: false })}
+                    {formatAmount(row.amount, { withSymbol: false })}
                   </span>
                 </span>
               </div>
@@ -65,7 +65,7 @@ export function EarningsBreakdown({
               <div
                 className="h-1.5 w-full overflow-hidden rounded-full bg-secondary"
                 role="img"
-                aria-label={`${row.month}: ${formatUsdt(row.amount)}`}
+                aria-label={`${row.month}: ${formatAmount(row.amount)}`}
               >
                 <div
                   className={cn(

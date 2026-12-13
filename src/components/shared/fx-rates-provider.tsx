@@ -1,6 +1,7 @@
 "use client";
 
-import { setFxRates } from "@/lib/currency";
+import { setCustomerCurrencyMode, setFxRates } from "@/lib/currency";
+import type { CustomerCurrencyMode } from "@/lib/deposit-options";
 
 /**
  * Hands the administrator's rates, resolved on the server, to the browser's
@@ -13,13 +14,17 @@ export function FxRatesProvider({
   depositRate,
   withdrawalRate,
   label,
+  mode,
   children,
 }: {
+  /** How the customer application shows amounts (`customerCurrencyModeFor`). */
+  mode?: CustomerCurrencyMode;
   depositRate: number;
   withdrawalRate: number;
   label: string;
   children: React.ReactNode;
 }) {
   setFxRates({ depositRate, withdrawalRate, label });
+  if (mode) setCustomerCurrencyMode(mode);
   return <>{children}</>;
 }

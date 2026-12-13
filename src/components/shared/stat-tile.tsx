@@ -27,7 +27,7 @@ export function StatTile({
   icon: Icon,
   hint,
   tone = "default",
-  hideInr = true,
+  hideInr = false,
   className,
 }: StatTileProps) {
   return (

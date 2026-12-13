@@ -15,7 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { rewardFrequencyLabels } from "@/data/plans";
-import { formatUsdt } from "@/lib/currency";
+import { formatAmount } from "@/lib/currency";
 import { usePrototypeStore } from "@/lib/prototype-store";
 import type { Plan } from "@/types";
 import { formatDate, progressPercent } from "@/utils/format";
@@ -76,7 +76,7 @@ export function InvestmentDetail({
           Current profit
         </p>
         <p className="tabular mt-1 text-[2.125rem] font-semibold leading-10 tracking-tight text-positive">
-          {formatUsdt(investment.profit, { signed: true })}
+          {formatAmount(investment.profit, { signed: true })}
         </p>
 
         {!openEnded ? (
@@ -99,7 +99,7 @@ export function InvestmentDetail({
         <InfoRow label="Plan" value={investment.planName} />
         <InfoRow
           label="Amount invested"
-          value={formatUsdt(investment.amount)}
+          value={formatAmount(investment.amount)}
         />
         {investment.appliedRatePercent ? (
           <InfoRow
@@ -110,7 +110,7 @@ export function InvestmentDetail({
         ) : null}
         <InfoRow
           label="Projected profit"
-          value={formatUsdt(investment.projectedProfit)}
+          value={formatAmount(investment.projectedProfit)}
         />
         <InfoRow
           label="Reward frequency"
@@ -128,7 +128,7 @@ export function InvestmentDetail({
         {investment.nextRewardDate && investment.nextRewardAmount !== null ? (
           <InfoRow
             label="Next reward"
-            value={formatUsdt(investment.nextRewardAmount)}
+            value={formatAmount(investment.nextRewardAmount)}
             hint={formatDate(investment.nextRewardDate)}
           />
         ) : null}
@@ -151,7 +151,7 @@ export function InvestmentDetail({
             Return funds to your balance
           </p>
           <p className="text-xs leading-relaxed text-muted-foreground">
-            {formatUsdt(investment.amount)} moves back to your available balance
+            {formatAmount(investment.amount)} moves back to your available balance
             immediately. There is no lock-in on this plan and no exit fee.
           </p>
           {confirming ? (
@@ -198,7 +198,7 @@ export function InvestmentDetail({
               onClick={() => setConfirming(true)}
             >
               <Undo2 className="size-4" aria-hidden />
-              Return {formatUsdt(investment.amount)}
+              Return {formatAmount(investment.amount)}
             </Button>
           )}
         </div>

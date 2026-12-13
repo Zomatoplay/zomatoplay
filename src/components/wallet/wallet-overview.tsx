@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 
 import { StatTile } from "@/components/shared/stat-tile";
-import { formatUsdt } from "@/lib/currency";
+import { CurrencyDisplay } from "@/components/shared/currency-display";
 import { usePrototypeStore } from "@/lib/prototype-store";
 
 /**
@@ -24,9 +24,7 @@ export function WalletOverview() {
     <section className="space-y-3" aria-label="Wallet balances">
       <div className="rounded-2xl bg-primary p-5 text-primary-foreground">
         <p className="text-xs font-medium text-primary-foreground/70">Available</p>
-        <p className="tabular mt-2 text-[2.125rem] font-semibold leading-10 tracking-tight">
-          {formatUsdt(balance.available)}
-        </p>
+        <CurrencyDisplay amount={balance.available} size="xl" tone="inverted" className="mt-2" />
       </div>
 
       <div className="grid grid-cols-2 gap-3">

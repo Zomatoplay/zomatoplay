@@ -271,6 +271,20 @@ export const ADMIN_LIST_SPECS = {
     defaultStatus: "all",
     defaultSort: "recent",
   },
+  /** INR deposits reviewed by an operator (`/admin/deposits/inr`). */
+  inrDeposits: {
+    statuses: [
+      "all",
+      "pending_verification",
+      "awaiting_payment",
+      "credited",
+      "rejected",
+      "cancelled",
+    ],
+    sorts: ["recent", "oldest", "amount"],
+    defaultStatus: "pending_verification",
+    defaultSort: "recent",
+  },
   withdrawals: {
     statuses: [
       "all",

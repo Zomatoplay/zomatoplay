@@ -3,6 +3,7 @@ import {
   MOCK_USDT_INR_PAYOUT_RATE,
   MOCK_USDT_INR_RATE,
 } from "@/constants/app";
+import type { CustomerCurrencyMode } from "@/lib/deposit-options";
 
 /**
  * Single source of truth for currency conversion and formatting.
@@ -57,6 +58,25 @@ export function setFxRates(next: {
  */
 export function getUsdtInrRate(): FxRate {
   return { rate: active.depositRate, label: active.label, asOf: RATE_AS_OF };
+}
+
+/*
+ * How the customer application shows amounts — USDT with the INR equivalent,
+ * or INR only — decided by which deposit currencies are on
+ * (`customerCurrencyModeFor`). Platform-wide and identical for every visitor,
+ * set beside the rates by `RatesBoundary`, so one module-level value is
+ * correct for the same reason the rates are. Only `CurrencyDisplay`,
+ * `StatTile` and `formatAmount` read it, and the CRM uses none of them, so the
+ * console always shows USDT whatever this is.
+ */
+let customerMode: CustomerCurrencyMode = "usdt_inr";
+
+export function setCustomerCurrencyMode(mode: CustomerCurrencyMode) {
+  if (mode === "inr" || mode === "usdt_inr") customerMode = mode;
+}
+
+export function getCustomerCurrencyMode(): CustomerCurrencyMode {
+  return customerMode;
 }
 
 /** The rate an INR withdrawal is quoted at. Administrator-configured. */
@@ -124,6 +144,49 @@ export function formatInr(value: number, options: InrFormatOptions = {}) {
   const formatter = precise ? inrPreciseFormatter : inrFormatter;
   const sign = signed && value > 0 ? "+" : "";
   return `${approximate ? "≈ " : ""}${sign}₹${formatter.format(value)}`;
+}
+
+/**
+ * A USDT amount the way the customer application shows it: `1,250.00 USDT`,
+ * or — when only INR deposits are on — `₹1,25,500.00` at the deposit rate.
+ * Balances are held in USDT either way; this changes the words, not the money.
+ */
+export function formatAmount(usdt: number, options: FormatOptions = {}) {
+  if (customerMode !== "inr") return formatUsdt(usdt, options);
+  return formatInr(usdtToInr(usdt), {
+    approximate: false,
+    precise: true,
+    signed: options.signed,
+  });
+}
+
+/** The unit an amount input takes in the customer application. */
+export function customerAmountUnit(): "INR" | "USDT" {
+  return customerMode === "inr" ? "INR" : "USDT";
+}
+
+/**
+ * What a customer typed into an amount field, as the USDT string the server
+ * is sent. In INR-only mode the field takes rupees: converted at the deposit
+ * rate and truncated to 6 decimals, so it never asks for more than the rupees
+ * typed. "" stays "" (nothing entered); anything malformed becomes "invalid",
+ * which no server action accepts. In USDT mode the input passes through.
+ */
+export function customerInputToUsdt(input: string): string {
+  if (customerMode !== "inr") return input;
+  const trimmed = input.trim();
+  if (trimmed === "") return "";
+  if (!/^\d+(\.\d{1,2})?$/.test(trimmed)) return "invalid";
+  return (Math.floor((Number(trimmed) / active.depositRate) * 1e6) / 1e6).toFixed(6);
+}
+
+/**
+ * A USDT amount as an amount field shows it — rupees rounded DOWN to the
+ * paisa in INR-only mode, so a "Max" button never asks for more than exists.
+ */
+export function usdtToCustomerInput(usdt: number): string {
+  if (customerMode !== "inr") return String(usdt);
+  return (Math.floor(usdt * active.depositRate * 100) / 100).toFixed(2);
 }
 
 /** Convenience: format a USDT amount directly as its INR equivalent. */

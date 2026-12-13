@@ -22,7 +22,12 @@ import {
   SheetTrigger,
 } from "@/components/ui/sheet";
 import { rewardFrequencyLabels } from "@/data/plans";
-import { formatUsdt } from "@/lib/currency";
+import {
+  customerAmountUnit,
+  customerInputToUsdt,
+  formatAmount,
+  usdtToCustomerInput,
+} from "@/lib/currency";
 import { usePrototypeStore } from "@/lib/prototype-store";
 import { createInvestmentAction } from "@/app/(app)/plans/actions";
 import { cn } from "@/lib/utils";
@@ -57,7 +62,13 @@ export function InvestSheet({
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [stage, setStage] = useState<Stage>("amount");
-  const [rawAmount, setRawAmount] = useState("");
+  /*
+   * What the person typed, in the unit the app shows (rupees when only INR
+   * deposits are on). `rawAmount` is always the USDT string the server is
+   * sent — the allocation is held in USDT either way.
+   */
+  const [typedAmount, setTypedAmount] = useState("");
+  const rawAmount = customerInputToUsdt(typedAmount);
   const [confirmedAmount, setConfirmedAmount] = useState(0);
   const [confirmedRate, setConfirmedRate] = useState<number | null>(null);
   const [pending, startTransition] = useTransition();
@@ -128,14 +139,14 @@ export function InvestSheet({
     if (rawAmount.trim() === "") return null;
     if (!Number.isFinite(amount) || amount <= 0) return "Enter a valid amount.";
     if (amount < plan.minInvestment)
-      return `Minimum allocation is ${formatUsdt(plan.minInvestment)}.`;
+      return `Minimum allocation is ${formatAmount(plan.minInvestment)}.`;
     if (amount > plan.maxInvestment)
-      return `Maximum allocation is ${formatUsdt(plan.maxInvestment)}.`;
-    if (amount > balance.available) return "Insufficient USDT balance.";
+      return `Maximum allocation is ${formatAmount(plan.maxInvestment)}.`;
+    if (amount > balance.available) return "Insufficient balance.";
     // A ladder that cannot price the amount is a refusal the server will make
     // too; saying so here means nobody reaches the confirm step to find out.
     if (hasLadder && !tier)
-      return `No rate tier covers ${formatUsdt(amount)} for this plan.`;
+      return `No rate tier covers ${formatAmount(amount)} for this plan.`;
     return null;
   }, [
     rawAmount,
@@ -167,7 +178,7 @@ export function InvestSheet({
 
   function reset() {
     setStage("amount");
-    setRawAmount("");
+    setTypedAmount("");
     setConfirmedAmount(0);
     setConfirmedRate(null);
     setDurationDays(durations.length === 1 ? durations[0].durationDays : null);
@@ -204,7 +215,7 @@ export function InvestSheet({
       setConfirmedRate(result.appliedRatePercent ?? null);
       setStage("done");
       toast.success("Investment created", {
-        description: `${formatUsdt(requested)} allocated to ${plan.name}.`,
+        description: `${formatAmount(requested)} allocated to ${plan.name}.`,
       });
       router.refresh();
     });
@@ -263,7 +274,7 @@ export function InvestSheet({
               <SheetTitle>Invest in {plan.name}</SheetTitle>
               <SheetDescription>
                 Allocate from your available balance of{" "}
-                {formatUsdt(balance.available)}.
+                {formatAmount(balance.available)}.
               </SheetDescription>
             </SheetHeader>
 
@@ -299,7 +310,7 @@ export function InvestSheet({
               ) : null}
 
               <div className="space-y-2">
-                <Label htmlFor="invest-amount">Amount (USDT)</Label>
+                <Label htmlFor="invest-amount">Amount ({customerAmountUnit()})</Label>
                 <Input
                   id="invest-amount"
                   // `decimal` keeps the numeric keypad up on mobile while
@@ -307,10 +318,10 @@ export function InvestSheet({
                   inputMode="decimal"
                   type="text"
                   autoComplete="off"
-                  placeholder={`Min ${plan.minInvestment}`}
-                  value={rawAmount}
+                  placeholder={`Min ${usdtToCustomerInput(plan.minInvestment)}`}
+                  value={typedAmount}
                   onChange={(event) =>
-                    setRawAmount(event.target.value.replace(/[^0-9.]/g, ""))
+                    setTypedAmount(event.target.value.replace(/[^0-9.]/g, ""))
                   }
                   aria-invalid={Boolean(error)}
                   aria-describedby="invest-amount-help"
@@ -323,7 +334,7 @@ export function InvestSheet({
                   )}
                 >
                   {error ??
-                    `Between ${formatUsdt(plan.minInvestment)} and ${formatUsdt(plan.maxInvestment)}.`}
+                    `Between ${formatAmount(plan.minInvestment)} and ${formatAmount(plan.maxInvestment)}.`}
                 </p>
               </div>
 
@@ -340,29 +351,31 @@ export function InvestSheet({
               */}
               {shortfall !== null ? (
                 <div className="space-y-3 rounded-xl border border-warning/40 bg-warning/8 p-4">
-                  <p className="text-sm font-medium">Insufficient USDT balance</p>
+                  <p className="text-sm font-medium">Insufficient balance</p>
                   <dl className="space-y-1 text-xs">
                     <div className="flex justify-between gap-3">
                       <dt className="text-muted-foreground">Available</dt>
                       <dd className="tabular font-medium">
-                        {formatUsdt(balance.available)}
+                        {formatAmount(balance.available)}
                       </dd>
                     </div>
                     <div className="flex justify-between gap-3">
                       <dt className="text-muted-foreground">Required</dt>
-                      <dd className="tabular font-medium">{formatUsdt(amount)}</dd>
+                      <dd className="tabular font-medium">{formatAmount(amount)}</dd>
                     </div>
                     <div className="flex justify-between gap-3">
                       <dt className="text-muted-foreground">Short by</dt>
                       <dd className="tabular font-medium text-destructive">
-                        {formatUsdt(shortfall)}
+                        {formatAmount(shortfall)}
                       </dd>
                     </div>
                   </dl>
                   <Button asChild variant="outline" size="sm" block>
-                    <Link href="/wallet/deposit">
+                    {/* Carries the shortfall, so Add funds opens with it filled in
+                        (in rupees when INR is chosen) — a prefill, not a claim. */}
+                    <Link href={`/wallet/deposit?amount=${shortfall.toFixed(6)}`}>
                       <ArrowDownToLine className="size-4" aria-hidden />
-                      Deposit USDT
+                      Add funds
                     </Link>
                   </Button>
                 </div>
@@ -378,7 +391,7 @@ export function InvestSheet({
                       variant="outline"
                       size="sm"
                       disabled={value < plan.minInvestment}
-                      onClick={() => setRawAmount(String(value))}
+                      onClick={() => setTypedAmount(usdtToCustomerInput(value))}
                     >
                       {fraction === 1 ? "Max" : `${fraction * 100}%`}
                     </Button>
@@ -405,7 +418,7 @@ export function InvestSheet({
                 />
                 <InfoRow
                   label="Estimated profit"
-                  value={formatUsdt(projectedProfit)}
+                  value={formatAmount(projectedProfit)}
                 />
                 <InfoRow
                   label="Term"
@@ -445,7 +458,7 @@ export function InvestSheet({
                   You are investing
                 </p>
                 <p className="tabular mt-1 text-3xl font-semibold tracking-tight">
-                  {formatUsdt(amount)}
+                  {formatAmount(amount)}
                 </p>
               </div>
 
@@ -460,11 +473,11 @@ export function InvestSheet({
                 <InfoRow label="Rewards" value={rewardsLabel} />
                 <InfoRow
                   label="Estimated profit"
-                  value={formatUsdt(projectedProfit)}
+                  value={formatAmount(projectedProfit)}
                 />
                 <InfoRow
                   label="Balance after"
-                  value={formatUsdt(balance.available - amount)}
+                  value={formatAmount(balance.available - amount)}
                 />
                 <InfoRow label="Early exit" value={plan.earlyExit} />
               </div>
@@ -516,7 +529,7 @@ export function InvestSheet({
               <div className="space-y-1">
                 <p className="text-lg font-semibold">Investment created</p>
                 <p className="text-sm leading-relaxed text-muted-foreground">
-                  {formatUsdt(confirmedAmount)} has been allocated to {plan.name}.
+                  {formatAmount(confirmedAmount)} has been allocated to {plan.name}.
                   You can track it from Home or your investment history.
                 </p>
               </div>
@@ -524,7 +537,7 @@ export function InvestSheet({
                 <InfoRow label="Plan" value={plan.name} />
                 <InfoRow
                   label="Amount"
-                  value={formatUsdt(confirmedAmount)}
+                  value={formatAmount(confirmedAmount)}
                 />
                 {confirmedRate !== null ? (
                   <InfoRow
@@ -554,12 +567,13 @@ export function InvestSheet({
   );
 }
 
-/** `50–100 USDT` / `100+ USDT`. The band, as a person reads it. */
+/** `50–100 USDT` / `100+ USDT` (or rupees, INR-only). The band, as a person reads it. */
 function describeTier(tier: Plan["rateTiers"][number]): string {
+  const unit = customerAmountUnit() === "INR" ? "" : " USDT";
   return tier.maxAmountUsdt === null
-    ? `${formatUsdt(tier.minAmountUsdt, { withSymbol: false })}+ USDT`
-    : `${formatUsdt(tier.minAmountUsdt, { withSymbol: false })}–${formatUsdt(
+    ? `${formatAmount(tier.minAmountUsdt, { withSymbol: false })}+${unit}`
+    : `${formatAmount(tier.minAmountUsdt, { withSymbol: false })}–${formatAmount(
         tier.maxAmountUsdt,
         { withSymbol: false },
-      )} USDT`;
+      )}${unit}`;
 }

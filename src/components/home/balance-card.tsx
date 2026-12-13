@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { ArrowDownToLine, ArrowUpRight, Plus } from "lucide-react";
 
-import { formatUsdt } from "@/lib/currency";
+import { CurrencyDisplay } from "@/components/shared/currency-display";
 import { cn } from "@/lib/utils";
 
 interface BalanceCardProps {
@@ -31,9 +31,7 @@ export function BalanceCard({ available, className }: BalanceCardProps) {
         >
           Available Balance
         </h2>
-        <p className="tabular mt-2 text-[2.125rem] font-semibold leading-10 tracking-tight">
-          {formatUsdt(available)}
-        </p>
+        <CurrencyDisplay amount={available} size="xl" tone="inverted" className="mt-2" />
       </div>
 
       <div className="grid grid-cols-2 gap-px border-t border-primary-foreground/15 bg-primary-foreground/15">
@@ -73,11 +71,10 @@ export function AddFundsCard({ className }: { className?: string }) {
       </span>
       <span className="min-w-0 flex-1">
         <span className="block text-sm font-semibold text-foreground">
-          Add funds in USDT
+          Add funds
         </span>
         <span className="mt-0.5 block text-xs leading-relaxed text-muted-foreground">
-          Deposit on TRC20, BEP20, Polygon or ERC20. Credited automatically once
-          confirmed.
+          Top up your balance to start allocating.
         </span>
       </span>
       <ArrowUpRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />

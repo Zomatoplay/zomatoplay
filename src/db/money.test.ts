@@ -8,6 +8,7 @@ import {
   applyPercent,
   compare,
   decimal,
+  divideByRate,
   fromTokenUnits,
   isPositive,
   multiplyByRate,
@@ -176,4 +177,21 @@ test("a withdrawal quote is exact end to end", () => {
 
   const inr = multiplyByRate(net, decimal("83.25"), 2);
   assert.equal(compare(inr, decimal("0")), 1, "a positive net pays a positive amount");
+});
+
+test("divideByRate converts INR to USDT, truncated — never rounded up", () => {
+  // ₹500 at ₹100.40 = 4.98007968… USDT; the credit is 4.980079, not …80.
+  assert.equal(divideByRate(decimal("500"), decimal("100.4"), 6), "4.980079");
+  // Exact divisions stay exact.
+  assert.equal(divideByRate(decimal("10040"), decimal("100.4"), 6), "100");
+  assert.equal(divideByRate(decimal("0.5"), decimal("100"), 6), "0.005");
+  // The result never exceeds what the INR paid for at the quoted rate.
+  const credit = divideByRate(decimal("1234.56"), decimal("83.25"), 6);
+  assert.ok(compare(multiplyByRate(credit, decimal("83.25"), 2), decimal("1234.56")) <= 0);
+});
+
+test("divideByRate refuses a zero or negative rate and a bad scale", () => {
+  assert.throws(() => divideByRate(decimal("100"), decimal("0"), 6), MoneyError);
+  assert.throws(() => divideByRate(decimal("100"), decimal("-1"), 6), MoneyError);
+  assert.throws(() => divideByRate(decimal("100"), decimal("1"), 9), MoneyError);
 });

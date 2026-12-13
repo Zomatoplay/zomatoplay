@@ -110,6 +110,9 @@ test("every table in the schema is seeded", async () => {
    * nobody chose.
    * `plan_duration_rates` holds the return an operator chose for each term;
    * a seeded figure would be a rate nobody set (CLAUDE.md §10e).
+   * `inr_payment_methods` and `inr_deposit_requests` are the INR versions of
+   * `deposit_settings` and `deposit_requests`: where an operator chose real
+   * money to be sent, and a payment a customer said they made.
    */
   const operational = new Set([
     "plan_duration_rates",
@@ -123,6 +126,8 @@ test("every table in the schema is seeded", async () => {
     "deposit_address_assignments",
     "deposit_requests",
     "deposit_settings",
+    "inr_payment_methods",
+    "inr_deposit_requests",
   ]);
 
   assert.deepEqual(

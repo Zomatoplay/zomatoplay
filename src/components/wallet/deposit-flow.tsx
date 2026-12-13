@@ -2,7 +2,6 @@
 
 import { CONNECTION_INTERRUPTED, isOffline } from "@/lib/client-errors";
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
-import { usePathname } from "next/navigation";
 import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
@@ -24,18 +23,11 @@ import { QrCode } from "@/components/shared/qr-code";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { TelegramSupportButton } from "@/components/shared/telegram-support";
 import { DepositConfirmation } from "@/components/wallet/deposit-confirmation";
+import { LeaveGuard } from "@/components/wallet/leave-guard";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet";
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
 import { getUsdtInrRate } from "@/lib/currency";
 import { formatDateTime } from "@/utils/format";
@@ -99,7 +91,10 @@ export function DepositFlow({
   initialRequest,
   initialQrSvg,
   supportTelegramUrl,
+  initialAmount,
 }: {
+  /** Prefills the amount — the shortfall when arriving from an investment. */
+  initialAmount?: string;
   isTestnet: boolean;
   minimumDeposit: number;
   /** The operator-configured support link, validated server-side; null when unset. */
@@ -116,6 +111,7 @@ export function DepositFlow({
       <AmountStep
         isTestnet={isTestnet}
         minimumDeposit={minimumDeposit}
+        initialAmount={initialAmount}
         onCreated={(created, svg) => {
           setRequest(created);
           setQrSvg(svg);
@@ -154,13 +150,15 @@ export function DepositFlow({
 function AmountStep({
   isTestnet,
   minimumDeposit,
+  initialAmount,
   onCreated,
 }: {
   isTestnet: boolean;
   minimumDeposit: number;
+  initialAmount?: string;
   onCreated: (request: DepositRequestView, qrSvg: string | null) => void;
 }) {
-  const [amount, setAmount] = useState("");
+  const [amount, setAmount] = useState(initialAmount ?? "");
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
@@ -369,7 +367,7 @@ function RequestStep({
 
   return (
     <div className="space-y-4">
-      <LeaveGuard active={replaceable} requestId={request.id} />
+      <UsdtLeaveGuard active={replaceable} requestId={request.id} />
       <DepositConfirmation deposits={newDeposits} availableUsdt={availableUsdt} />
 
       <Card className="space-y-4 p-4">
@@ -645,111 +643,28 @@ function CopyAmountButton({ value }: { value: string }) {
  * Asks before the screen is left while a request is still waiting for payment,
  * and cancels the request (`cancelDepositRequestAction`, which refuses one that
  * has a submitted hash or a matched deposit) when the person chooses to go.
- *
- * Two ways out are covered:
- *
- *  - In-app links, including the header's Back control. Next's App Router has
- *    no navigation-blocking API, so this listens for link clicks in the capture
- *    phase — before `<Link>` handles them — for same-origin, same-tab
- *    navigations to a different page.
- *  - The browser's Back (button, swipe, history). While active, one sentinel
- *    entry for this same URL is put on the history stack, so Back pops the
- *    sentinel instead of leaving; that is the moment to ask. Staying puts the
- *    sentinel back; leaving cancels, then steps back past it.
- *
- * Closing the tab or reloading is not intercepted: the request simply expires,
- * and reopening the screen resumes it.
+ * The mechanics — in-app links and the browser's Back — are the shared
+ * `LeaveGuard`; the copy and the cancellation are this flow's.
  */
-const HISTORY = "history";
-
-function LeaveGuard({ active, requestId }: { active: boolean; requestId: string }) {
-  const router = useRouter();
-  const pathname = usePathname();
-  const [target, setTarget] = useState<string | null>(null);
-  const [leaving, startLeaving] = useTransition();
-
-  useEffect(() => {
-    if (!active) return;
-    function onClick(event: MouseEvent) {
-      if (event.defaultPrevented || event.button !== 0) return;
-      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      const anchor = (event.target as Element | null)?.closest?.("a[href]");
-      if (!(anchor instanceof HTMLAnchorElement)) return;
-      if (anchor.target && anchor.target !== "_self") return;
-      if (anchor.hasAttribute("download")) return;
-      const url = new URL(anchor.href, window.location.href);
-      if (url.origin !== window.location.origin || url.pathname === pathname) return;
-      event.preventDefault();
-      event.stopPropagation();
-      setTarget(url.pathname + url.search + url.hash);
-    }
-    document.addEventListener("click", onClick, true);
-    return () => document.removeEventListener("click", onClick, true);
-  }, [active, pathname]);
-
-  useEffect(() => {
-    if (!active) return;
-    const marker = "depositLeaveGuard";
-    const pushSentinel = () => {
-      const current = window.history.state as Record<string, unknown> | null;
-      if (current?.[marker]) return;
-      window.history.pushState({ ...(current ?? {}), [marker]: true }, "", window.location.href);
-    };
-    pushSentinel();
-    function onPopState() {
-      // The sentinel was popped and we are still on this URL: ask first.
-      if (window.location.pathname === pathname) setTarget(HISTORY);
-    }
-    window.addEventListener("popstate", onPopState);
-    return () => window.removeEventListener("popstate", onPopState);
-  }, [active, pathname]);
-
-  function stay() {
-    if (target === HISTORY) {
-      const current = window.history.state as Record<string, unknown> | null;
-      window.history.pushState(
-        { ...(current ?? {}), depositLeaveGuard: true },
-        "",
-        window.location.href,
-      );
-    }
-    setTarget(null);
-  }
-
-  function leave() {
-    if (!target) return;
-    const destination = target;
-    startLeaving(async () => {
-      const result = await cancelDepositRequestAction({ requestId }).catch(() => null);
-      if (result && !result.ok && result.message) toast.message(result.message);
-      setTarget(null);
-      if (destination === HISTORY) window.history.back();
-      else router.push(destination);
-    });
-  }
-
+function UsdtLeaveGuard({ active, requestId }: { active: boolean; requestId: string }) {
   return (
-    <Sheet open={target !== null} onOpenChange={(open) => !open && !leaving && stay()}>
-      <SheetContent>
-        <SheetHeader>
-          <SheetTitle>Leave this payment?</SheetTitle>
-          <SheetDescription>
-            Your payment request <span className="font-mono">{requestId}</span> is still waiting
-            for payment. If you leave this page, the request will be cancelled. If you have
-            already sent the payment, it will still be detected and credited to you.
-          </SheetDescription>
-        </SheetHeader>
-        <SheetFooter className="flex-col gap-2 sm:flex-col">
-          <Button variant="brand" size="lg" block onClick={stay} disabled={leaving}>
-            Stay
-          </Button>
-          <Button variant="outline" size="lg" block onClick={leave} disabled={leaving}>
-            {leaving ? <Loader2 className="size-4 animate-spin" aria-hidden /> : null}
-            {leaving ? "Cancelling…" : "Leave"}
-          </Button>
-        </SheetFooter>
-      </SheetContent>
-    </Sheet>
+    <LeaveGuard
+      active={active}
+      title="Leave this payment?"
+      description={
+        <>
+          Your payment request <span className="font-mono">{requestId}</span> is still waiting
+          for payment. If you leave this page, the request will be cancelled. If you have
+          already sent the payment, it will still be detected and credited to you.
+        </>
+      }
+      leaveLabel="Leave"
+      leavingLabel="Cancelling…"
+      onLeave={async () => {
+        const result = await cancelDepositRequestAction({ requestId }).catch(() => null);
+        if (result && !result.ok && result.message) toast.message(result.message);
+      }}
+    />
   );
 }
 

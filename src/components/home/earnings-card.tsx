@@ -5,7 +5,7 @@ import { TrendingDown, TrendingUp } from "lucide-react";
 import { EarningsChart } from "@/components/shared/earnings-chart";
 import { Card } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { formatPercent, formatUsdt } from "@/lib/currency";
+import { formatPercent, formatAmount } from "@/lib/currency";
 import { cn } from "@/lib/utils";
 import type { EarningsSummary } from "@/types";
 
@@ -87,7 +87,7 @@ export function EarningsCard({
               {item.term}
             </dt>
             <dd className="tabular mt-0.5 text-sm font-semibold text-foreground">
-              {formatUsdt(item.value, { withSymbol: false })}
+              {formatAmount(item.value, { withSymbol: false })}
             </dd>
           </div>
         ))}

@@ -21,5 +21,6 @@ export * from "./kyc";
 export * from "./referrals";
 export * from "./engagement";
 export * from "./admin";
+export * from "./inr";
 export * from "./observability";
 export * from "./relations";

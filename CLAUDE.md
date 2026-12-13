@@ -68,6 +68,10 @@ or a USDT trading interface. If a request implies any of these, stop and clarify
   catalogue and platform reads return the seed modules in `@/data`. User-scoped
   reads and every write refuse instead — deliberate (§16.3).
 
+- **INR deposits (UPI / bank) are reviewed by a person** (§31): a customer
+  submits a UTR and screenshot; only an operator's approval credits the
+  wallet, once, in USDT at the rate quoted on the request.
+
 **In-app notifications are written for real account events** — deposit credited
 / not credited, withdrawal requested / approved / paid / rejected, withdrawal
 password created / locked / reset, KYC submitted / approved / rejected / needs
@@ -304,13 +308,18 @@ aesthetics.
 
 ## 9. Currency conventions
 
-- **USDT is the only currency the customer app shows**, with one exception.
-  The INR equivalent and the rate note were removed from Home, Plans,
-  investments, the wallet, Referral and Settings (client decision, 2026-10):
-  `CurrencyDisplay` and `StatTile` default `hideInr` to `true`, and
-  `<RateNote />` is used only in the CRM.
-- **The deposit screen is that exception**: it shows `1 USDT = ₹<deposit rate>`
-  as a plain "Rate" row and nothing else about conversion.
+- **What the customer app shows follows the deposit switches (client
+  decision, 2026-12, replacing 2026-10's "USDT only"):** INR only when INR
+  deposits are on and USDT deposits off; otherwise USDT with the INR
+  equivalent beside it. `customerCurrencyModeFor` decides it, `RatesBoundary`
+  sets it beside the rates, and `CurrencyDisplay`, `StatTile` and
+  `formatAmount` (`@/lib/currency`) read it. Balances are always USDT; this is
+  presentation only. The CRM uses none of those three, so it always shows
+  USDT. `<RateNote />` is still CRM-only. Amount inputs in INR-only mode go
+  through `customerInputToUsdt` / `usdtToCustomerInput` — never convert in a
+  component.
+- **The USDT deposit screen** shows `1 USDT = ₹<deposit rate>` as a plain
+  "Rate" row and nothing else about conversion. INR deposits are §31.
 - **The Wallet overview shows no deposit address and no support block**
   (2026-10): the address and QR appear only inside Add funds, attached to a
   deposit request's exact amount. Do not put the address back on the overview —
@@ -688,6 +697,8 @@ exchange prohibition applies here too.**
 | `/admin/kyc` | Review queue → case detail with documents, notes, decisions |
 | `/admin/deposits` | Deposit ledger + the **Unmatched** queue; credit / mark-failed / assign |
 | `/admin/deposits/configuration` | The single deposit address, its history (§18.9) |
+| `/admin/deposits/inr` | INR deposit review queue — approve (credit once) / reject (§31) |
+| `/admin/deposits/inr-methods` | INR payment methods: QR, UPI, UPI + QR, bank (§31) |
 | `/admin/withdrawals` | Payout queue with full fee arithmetic |
 | `/admin/wallet-credits` | Manual USDT credit + recent credits (§26) |
 | `/admin/investments` | Every allocation, filterable by plan and status |
@@ -1282,6 +1293,8 @@ property the test owns — never a fact about the physical table.**
 | `server/services/investment-schedule.test.ts` | no | version-2 schedule for 7/15/30/60/90 days: pro rata, exact sums, nothing after maturity; version 1 unchanged |
 | `server/plan-durations.integration.test.ts` | yes | duration rates saved/validated/audited; duration required; 15 days paid 7/15, 7/15, 1/15 and matured once |
 | `server/referral-depth.integration.test.ts` | yes | VIP = depth: A→B→C→D seen from each viewer; many directs stay VIP 1 |
+| `lib/deposit-options.test.ts` | no | deposit switches default (USDT on, INR off), display mode, presets, INR amount, UTR, shortfall → rupees, payment-method validation |
+| `server/inr-deposits.integration.test.ts` | yes | INR gate, quoted rate/credit, one awaiting, method snapshot, owner-only submit/cancel, submit credits nothing, two racing approvals credit once, reject credits nothing |
 
 **`connection.integration.test.ts` fires twenty then forty queries at once** — not
 a benchmark, the regression test for the transaction-pooler stall in §16.1, which
@@ -2454,3 +2467,53 @@ layout's check alone left a still-valid cookie able to withdraw or invest.
 `signOutAction` deliberately uses `getAuthenticatedAccount()` so a restricted
 customer can still end their session. Data and ledger history are untouched, and
 setting the status back to `active` restores access.
+
+## 31. INR deposits
+
+A customer pays INR by UPI or bank transfer to a method an operator
+configured, then submits a UTR and a screenshot. **Nothing is verified
+automatically — there is no payment gateway.** An operator checks the business
+account and approves or rejects. Tables `inr_payment_methods`,
+`inr_deposit_requests` (`@/db/schema/inr.ts`); service
+`inr-deposits.service.ts`; rules `@/lib/deposit-options` (tested).
+
+- **Switches:** `platform_settings.deposits.options` = `{usdtEnabled,
+  inrEnabled, inrPresets}`, written only by `updateDepositOptionsAction`
+  (`settings: manage`, audited). The general settings form never sees it (the
+  mapper strips it; the save carries it over in SQL — the `supportTelegram`
+  pattern). Unset = USDT on, INR off. Both new-request paths read it **fresh**
+  (`getDepositOptionsFresh`); switching off never touches a record, and a
+  customer's already-open request stays reachable so paid money is not
+  stranded.
+- **The wallet stays one USDT balance.** A request stores the ₹ amount, the
+  admin USDT deposit rate at creation (`getPlatformFinanceFresh`) and the exact
+  USDT credit (`divideByRate`, truncated to 6 decimals — never rounded up).
+  Approval credits that stored figure, never a browser value or today's rate.
+  The ledger row is a `deposit` in USDT with `inr_amount` = the rupees paid.
+- **Only `approveInrDeposit` moves money**: `applyLedgerEntry`, then
+  `status = 'pending_verification'` asserted in the UPDATE's own `WHERE`, one
+  transaction, audit `deposit_credited`. Two approvals racing credit once —
+  **there is a test for it; do not make it pass by deleting it.** Reject
+  (`deposit_failed`) credits nothing and the reason is shown to the customer.
+  A CHECK ties `credited` to a non-null `ledger_tx_id`.
+- **Lifecycle:** `awaiting_payment` → (UTR + screenshot) `pending_verification`
+  → `credited` | `rejected`; `awaiting_payment` → `cancelled` (customer, or
+  replaced by a new request — one awaiting per customer, partial unique
+  index). Leaving the screen asks stay / keep for later / cancel
+  (`LeaveGuard`); nothing is cancelled silently.
+- **A request snapshots its method** (`method_snapshot`), so editing or
+  disabling a method never changes what a quoted customer was told. Methods
+  are never deleted. The business account number is stored whole on purpose —
+  it is published to customers, unlike customers' own masked accounts.
+- **Images** use the KYC S3 bucket and rules (`inr-deposit-store.ts`):
+  `inr-qr/{uuid}` (operator, `deposits: manage`) and
+  `inr-deposits/{userId}/{uuid}` (customer's own prefix only, HeadObject before
+  a row refers to it). QR codes are served through `/api/inr-qr` after an
+  ownership (`?request=`) or `deposits: view` (`?method=`) check; screenshots
+  open for reviewers through a 120-second signed GET. With S3 off, QR methods
+  cannot be added and the screenshot step is skipped (UTR only) — the same
+  "storage is not a gate" choice as KYC.
+- **A UTR is not unique** — the queue flags any UTR quoted on another request,
+  because two customers claiming one payment is exactly what a reviewer must
+  see.
+

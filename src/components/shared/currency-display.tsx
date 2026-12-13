@@ -1,6 +1,10 @@
 import { cva, type VariantProps } from "class-variance-authority";
 
-import { formatUsdt, formatUsdtAsInr } from "@/lib/currency";
+import {
+  formatUsdt,
+  formatUsdtAsInr,
+  getCustomerCurrencyMode,
+} from "@/lib/currency";
 import { cn } from "@/lib/utils";
 
 /**
@@ -55,7 +59,11 @@ export interface CurrencyDisplayProps
   extends VariantProps<typeof primaryVariants> {
   /** Amount in USDT. INR is always derived, never passed in. */
   amount: number;
-  /** The INR line is off everywhere by default; the rate belongs to the deposit page only. */
+  /**
+   * Drops the INR line. By default it follows the customer currency mode
+   * (`@/lib/currency`): shown beside USDT, and with only INR deposits on the
+   * amount is INR alone.
+   */
   hideInr?: boolean;
   /** Render on a single line as `1,250.00 USDT · ≈ ₹104,000`. */
   inline?: boolean;
@@ -74,7 +82,7 @@ export function CurrencyDisplay({
   amount,
   size,
   tone,
-  hideInr = true,
+  hideInr = false,
   inline = false,
   signed = false,
   hideSymbol = false,
@@ -82,20 +90,26 @@ export function CurrencyDisplay({
   className,
   label,
 }: CurrencyDisplayProps) {
-  const primary = formatUsdt(amount, {
-    signed,
-    compact,
-    withSymbol: !hideSymbol,
-  });
+  // INR only: the amount itself becomes the INR figure, exact to the paisa at
+  // the configured deposit rate, with no second line.
+  const inrOnly = getCustomerCurrencyMode() === "inr";
+  const primary = inrOnly
+    ? formatUsdtAsInr(amount, { approximate: false, precise: true, signed })
+    : formatUsdt(amount, {
+        signed,
+        compact,
+        withSymbol: !hideSymbol,
+      });
   const secondary = formatUsdtAsInr(Math.abs(amount));
+  const showInr = !hideInr && !inrOnly;
 
   if (inline) {
     return (
       <span className={cn("inline-flex flex-wrap items-baseline gap-x-2", className)}>
         <span className={primaryVariants({ size, tone })}>{primary}</span>
-        {hideInr ? null : (
+        {showInr ? (
           <span className={secondaryVariants({ size, tone })}>{secondary}</span>
-        )}
+        ) : null}
       </span>
     );
   }
@@ -106,9 +120,9 @@ export function CurrencyDisplay({
         <span className="text-xs font-medium text-muted-foreground">{label}</span>
       ) : null}
       <span className={primaryVariants({ size, tone })}>{primary}</span>
-      {hideInr ? null : (
+      {showInr ? (
         <span className={secondaryVariants({ size, tone })}>{secondary}</span>
-      )}
+      ) : null}
     </div>
   );
 }

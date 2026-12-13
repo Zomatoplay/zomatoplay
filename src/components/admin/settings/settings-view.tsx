@@ -5,6 +5,8 @@ import { RotateCcw, Save } from "lucide-react";
 
 import { AdminHeader } from "@/components/admin/layout/admin-header";
 import { CustomerSupportCard } from "@/components/admin/settings/customer-support-card";
+import { DepositOptionsCard } from "@/components/admin/settings/deposit-options-card";
+import type { DepositOptions } from "@/lib/deposit-options";
 import { AdminPage, AdminSection } from "@/components/admin/layout/admin-shell";
 import { DetailCard } from "@/components/admin/shared/detail-list";
 import { PermissionGate } from "@/components/admin/shared/permission-gate";
@@ -36,8 +38,10 @@ import type { PlatformSettings } from "@/types/admin";
 
 export function SettingsView({
   supportTelegramUrl,
+  depositOptions,
 }: {
   supportTelegramUrl: string | null;
+  depositOptions: DepositOptions;
 }) {
   return (
     <>
@@ -47,7 +51,7 @@ export function SettingsView({
       />
       <AdminPage>
         <PermissionGate permission="settings">
-          <SettingsForm supportTelegramUrl={supportTelegramUrl} />
+          <SettingsForm supportTelegramUrl={supportTelegramUrl} depositOptions={depositOptions} />
         </PermissionGate>
       </AdminPage>
     </>
@@ -65,8 +69,10 @@ function summarise(before: PlatformSettings, after: PlatformSettings): string {
 
 export function SettingsForm({
   supportTelegramUrl,
+  depositOptions,
 }: {
   supportTelegramUrl: string | null;
+  depositOptions: DepositOptions;
 }) {
   const store = useAdminStore();
   const { run } = useAdminAction();
@@ -164,6 +170,9 @@ export function SettingsForm({
 
         {/* ------------------------------------------ Customer support */}
         <CustomerSupportCard currentUrl={supportTelegramUrl} />
+
+        {/* -------------------------------------------- Deposit methods */}
+        <DepositOptionsCard current={depositOptions} />
 
         {/* --------------------------------------------------- Currency */}
         <DetailCard

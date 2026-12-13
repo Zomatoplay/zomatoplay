@@ -4,7 +4,7 @@ import { CalendarClock, ChevronRight } from "lucide-react";
 import { CurrencyDisplay } from "@/components/shared/currency-display";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { Progress } from "@/components/ui/progress";
-import { formatUsdt } from "@/lib/currency";
+import { formatAmount } from "@/lib/currency";
 import { cn } from "@/lib/utils";
 import { formatDate, progressPercent } from "@/utils/format";
 import type { Investment } from "@/types";
@@ -88,7 +88,7 @@ export function InvestmentCard({
             <span className="truncate">
               Next reward {formatDate(investment.nextRewardDate)} ·{" "}
               <span className="tabular font-medium text-foreground">
-                {formatUsdt(investment.nextRewardAmount)}
+                {formatAmount(investment.nextRewardAmount)}
               </span>
             </span>
           </span>

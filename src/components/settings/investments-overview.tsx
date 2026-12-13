@@ -5,7 +5,7 @@ import { Gift, Layers } from "lucide-react";
 import { InvestmentCard } from "@/components/home/investment-card";
 import { EmptyState } from "@/components/shared/empty-state";
 import { TransactionItem } from "@/components/shared/transaction-item";
-import { formatUsdt } from "@/lib/currency";
+import { formatAmount } from "@/lib/currency";
 import { usePrototypeStore } from "@/lib/prototype-store";
 
 /**
@@ -29,7 +29,7 @@ export function InvestmentsOverview() {
             Currently allocated
           </p>
           <p className="tabular mt-1 text-base font-semibold">
-            {formatUsdt(balance.lockedInInvestments, { withSymbol: false })}
+            {formatAmount(balance.lockedInInvestments, { withSymbol: false })}
           </p>
         </div>
         <div className="rounded-2xl border border-border bg-card p-4">
@@ -37,7 +37,7 @@ export function InvestmentsOverview() {
             Total profit
           </p>
           <p className="tabular mt-1 text-base font-semibold text-positive">
-            {formatUsdt(balance.totalProfit, { withSymbol: false })}
+            {formatAmount(balance.totalProfit, { withSymbol: false })}
           </p>
         </div>
       </div>

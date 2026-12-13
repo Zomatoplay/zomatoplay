@@ -1,6 +1,10 @@
 import { FxRatesProvider } from "@/components/shared/fx-rates-provider";
 import { DEFAULT_PLATFORM_FINANCE, type PlatformFinance } from "@/lib/platform-finance";
-import { applyPlatformRates } from "@/server/services/catalogue.service";
+import type { CustomerCurrencyMode } from "@/lib/deposit-options";
+import {
+  applyCustomerCurrencyMode,
+  applyPlatformRates,
+} from "@/server/services/catalogue.service";
 
 /** Longest the rates may hold the content back before the initial ones are used. */
 const RATES_DEADLINE_MS = 2000;
@@ -17,12 +21,19 @@ const RATES_DEADLINE_MS = 2000;
  */
 export async function RatesBoundary({ children }: { children: React.ReactNode }) {
   let finance: PlatformFinance = DEFAULT_PLATFORM_FINANCE;
+  // USDT with INR beside it unless the deposit settings say INR only; a failed
+  // or slow read keeps that default rather than hiding USDT on a guess.
+  let mode: CustomerCurrencyMode = "usdt_inr";
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    finance = await Promise.race([
-      applyPlatformRates(),
-      new Promise<PlatformFinance>((resolve) => {
-        timer = setTimeout(() => resolve(DEFAULT_PLATFORM_FINANCE), RATES_DEADLINE_MS);
+    [finance, mode] = await Promise.race([
+      // One wave: both reads come from the cross-request catalogue cache.
+      Promise.all([applyPlatformRates(), applyCustomerCurrencyMode()]),
+      new Promise<[PlatformFinance, CustomerCurrencyMode]>((resolve) => {
+        timer = setTimeout(
+          () => resolve([DEFAULT_PLATFORM_FINANCE, "usdt_inr"]),
+          RATES_DEADLINE_MS,
+        );
       }),
     ]);
   } catch {
@@ -35,6 +46,7 @@ export async function RatesBoundary({ children }: { children: React.ReactNode })
       depositRate={finance.depositRate}
       withdrawalRate={finance.withdrawalRate}
       label={finance.rateLabel}
+      mode={mode}
     >
       {children}
     </FxRatesProvider>

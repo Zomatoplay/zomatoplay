@@ -15,7 +15,7 @@ import { StatusBadge } from "@/components/shared/status-badge";
 import { Card } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { rewardFrequencyLabels, riskDescriptions } from "@/data/plans";
-import { formatUsdt } from "@/lib/currency";
+import { formatAmount } from "@/lib/currency";
 import { getPlanBySlug } from "@/server/services/catalogue.service";
 
 /**
@@ -112,7 +112,7 @@ export default async function PlanDetailPage({
             value: `${durations[0].durationDays}–${durations[durations.length - 1].durationDays} days`,
           },
           { label: "Rewards", value: "Weekly" },
-          { label: "From", value: formatUsdt(plan.minInvestment) },
+          { label: "From", value: formatAmount(plan.minInvestment) },
         ]
       : plan.highlights;
 
@@ -204,11 +204,11 @@ export default async function PlanDetailPage({
             <div className="divide-y divide-border rounded-2xl border border-border bg-card px-4">
               <InfoRow
                 label="Minimum"
-                value={formatUsdt(plan.minInvestment)}
+                value={formatAmount(plan.minInvestment)}
               />
               <InfoRow
                 label="Maximum"
-                value={formatUsdt(plan.maxInvestment)}
+                value={formatAmount(plan.maxInvestment)}
               />
               <InfoRow
                 label="Duration"
@@ -241,10 +241,8 @@ export default async function PlanDetailPage({
                 The projected return depends on how much you allocate. The rate
                 that applies is the one whose band your amount falls into — the
                 lower figure is included, the upper one is not, so exactly{" "}
-                {formatUsdt(plan.rateTiers[0].maxAmountUsdt ?? plan.minInvestment, {
-                  withSymbol: false,
-                })}{" "}
-                USDT falls into the next band up. Every figure is the estimated
+                {formatAmount(plan.rateTiers[0].maxAmountUsdt ?? plan.minInvestment)}{" "}
+                falls into the next band up. Every figure is the estimated
                 total return over the plan&rsquo;s term.
               </p>
               {/*
@@ -275,8 +273,8 @@ export default async function PlanDetailPage({
                           className="tabular px-4 py-3 text-left font-medium"
                         >
                           {tier.maxAmountUsdt === null
-                            ? `${formatUsdt(tier.minAmountUsdt, { withSymbol: false })} USDT and above`
-                            : `${formatUsdt(tier.minAmountUsdt, { withSymbol: false })} – under ${formatUsdt(tier.maxAmountUsdt, { withSymbol: false })} USDT`}
+                            ? `${formatAmount(tier.minAmountUsdt)} and above`
+                            : `${formatAmount(tier.minAmountUsdt, { withSymbol: false })} – under ${formatAmount(tier.maxAmountUsdt)}`}
                         </th>
                         <td className="tabular px-4 py-3 text-right font-semibold text-positive">
                           {tier.ratePercent}%

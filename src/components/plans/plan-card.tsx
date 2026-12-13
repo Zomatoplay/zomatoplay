@@ -7,7 +7,7 @@ import { StatusBadge } from "@/components/shared/status-badge";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { rewardFrequencyLabels } from "@/data/plans";
-import { formatUsdt } from "@/lib/currency";
+import { formatAmount } from "@/lib/currency";
 import { cn } from "@/lib/utils";
 import type { Plan } from "@/types";
 
@@ -95,7 +95,7 @@ export function PlanCard({ plan, className }: { plan: Plan; className?: string }
       <div className="mt-4 grid grid-cols-3 gap-3">
         <Metric
           label="From"
-          value={formatUsdt(plan.minInvestment, { withSymbol: false })}
+          value={formatAmount(plan.minInvestment, { withSymbol: false })}
         />
         <Metric
           label="Duration"
@@ -194,8 +194,8 @@ export function PlanCard({ plan, className }: { plan: Plan; className?: string }
 
 /** `50–100 USDT` / `100+ USDT`, the band as a person reads it. */
 function tierBandLabel(tier: Plan["rateTiers"][number]): string {
-  const from = formatUsdt(tier.minAmountUsdt, { withSymbol: false, compact: true });
+  const from = formatAmount(tier.minAmountUsdt, { withSymbol: false, compact: true });
   if (tier.maxAmountUsdt === null) return `${from}+`;
-  const to = formatUsdt(tier.maxAmountUsdt, { withSymbol: false, compact: true });
+  const to = formatAmount(tier.maxAmountUsdt, { withSymbol: false, compact: true });
   return `${from}–${to}`;
 }

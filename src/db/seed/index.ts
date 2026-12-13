@@ -219,6 +219,10 @@ async function clear(db: Database) {
   await db.delete(t.deposits);
   // References `transactions` and `users` with RESTRICT, so it goes first.
   await db.delete(t.manualCredits);
+  // References `transactions` (the crediting entry), so it goes first too.
+  // `inr_payment_methods` is NOT cleared, for the reason `deposit_settings`
+  // is not: it is an operator's choice of where real money is sent.
+  await db.delete(t.inrDepositRequests);
   await db.delete(t.withdrawalPasswords);
   await db.delete(t.transactions);
   await db.delete(t.investments);

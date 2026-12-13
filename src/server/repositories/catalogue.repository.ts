@@ -166,6 +166,18 @@ export async function findFinanceSettings(
   return row ?? null;
 }
 
+/** The stored deposit options, unvalidated — see `resolveDepositOptions`. */
+export async function findDepositOptions(db: Database): Promise<unknown> {
+  const [row] = await db
+    .select({
+      options: sql<unknown>`${schema.platformSettings.deposits}->'options'`,
+    })
+    .from(schema.platformSettings)
+    .where(eq(schema.platformSettings.id, "default"))
+    .limit(1);
+  return row?.options ?? null;
+}
+
 /** The stored referral depth rates, unvalidated — see `resolveReferralDepthRates`. */
 export async function findReferralDepthRates(db: Database): Promise<unknown> {
   const [row] = await db

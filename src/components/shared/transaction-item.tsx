@@ -9,7 +9,7 @@ import {
 } from "lucide-react";
 
 import { StatusBadge } from "@/components/shared/status-badge";
-import { formatUsdt } from "@/lib/currency";
+import { formatAmount } from "@/lib/currency";
 import { cn } from "@/lib/utils";
 import { formatDateTime } from "@/utils/format";
 import type { Transaction, TransactionType } from "@/types";
@@ -64,7 +64,7 @@ export function TransactionItem({
               isCredit ? "text-positive" : "text-foreground",
             )}
           >
-            {formatUsdt(transaction.amount, { signed: true })}
+            {formatAmount(transaction.amount, { signed: true })}
           </p>
         </div>
 

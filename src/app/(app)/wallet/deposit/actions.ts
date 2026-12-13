@@ -9,6 +9,7 @@ import { getUsableAccount } from "@/server/auth/account";
 import { toSafeFailure } from "@/server/errors";
 import { takeToken } from "@/server/rate-limit";
 import { getWalletBalance } from "@/server/services/account.service";
+import { getDepositOptionsFresh } from "@/server/services/catalogue.service";
 import {
   cancelDepositRequest,
   createDepositRequest,
@@ -70,6 +71,13 @@ export async function createDepositRequestAction(input: {
   if (!account) return { ok: false, message: "Your session has expired. Please sign in again." };
   if (!takeToken(`deposit-create:${account.userId}`, 10, 10 * 60 * 1000).allowed) {
     return { ok: false, message: "Too many attempts. Please wait a few minutes and try again." };
+  }
+  // The operator's USDT switch (Admin → Settings → Deposit methods), read
+  // fresh: hiding the option is not enough when an action is a direct POST.
+  // Only NEW requests are refused — verifying a hash on an existing one still
+  // works, because the customer may already have sent the money.
+  if (!(await getDepositOptionsFresh()).usdtEnabled) {
+    return { ok: false, message: "USDT deposits are not available right now." };
   }
 
   return traceAction(

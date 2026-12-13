@@ -735,11 +735,15 @@ export function toPlatformSettings(row: SettingsRow): PlatformSettings {
   // that form could write back stale (see `StoredPlatformSection`).
   const platform = { ...row.platform };
   delete platform.supportTelegram;
+  // Same for the deposit switches and INR presets (`deposits.options`): their
+  // own validated action writes them (`updateDepositOptionsAction`).
+  const deposits = { ...row.deposits } as PlatformSettings["deposits"] & { options?: unknown };
+  delete deposits.options;
   return {
     platform,
     currency: row.currency,
     withdrawals: row.withdrawals,
-    deposits: row.deposits,
+    deposits,
     investments: row.investments,
     referrals: {
       ...row.referrals,

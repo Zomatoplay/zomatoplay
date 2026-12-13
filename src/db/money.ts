@@ -357,6 +357,26 @@ export function multiplyByRate(
   return fromUnits(truncated * BigInt(10) ** BigInt(MAX_SCALE - scale));
 }
 
+/**
+ * An exact amount divided by an exact rate — INR to USDT, for an INR deposit.
+ *
+ * The inverse of `multiplyByRate`, with the same rule: truncated toward zero
+ * at `scale`. For a deposit that means the credit is never larger than what
+ * the INR paid for at the quoted rate; the most it can fall short by is one
+ * unit at `scale` (0.000001 USDT at 6), never a rounding up nobody paid for.
+ */
+export function divideByRate(amount: Decimal, rate: Decimal, scale: number): Decimal {
+  if (!Number.isInteger(scale) || scale < 0 || scale > MAX_SCALE) {
+    throw new MoneyError(`Scale must be an integer between 0 and ${MAX_SCALE}.`);
+  }
+  const divisorUnits = toUnits(rate);
+  if (divisorUnits <= BigInt(0)) throw new MoneyError("A rate must be positive.");
+  // amount / rate, both at MAX_SCALE: scale the numerator up by 10^scale so the
+  // integer quotient carries exactly `scale` decimals, then pad back out.
+  const quotient = (toUnits(amount) * BigInt(10) ** BigInt(scale)) / divisorUnits;
+  return fromUnits(quotient * BigInt(10) ** BigInt(MAX_SCALE - scale));
+}
+
 /** The inverse of `toUnits`. */
 function fromUnits(units: bigint): Decimal {
   const negative = units < BigInt(0);

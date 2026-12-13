@@ -4,6 +4,49 @@ Factual record of development on Zomato Play (formerly Nanotron). Newest first.
 
 ---
 
+## 2026-12-13 (INR deposits alongside USDT)
+
+Migration `0030`, additive only: two new tables (`inr_payment_methods`,
+`inr_deposit_requests`). No existing table or column changes. The deposit
+switches live in `platform_settings.deposits.options` (jsonb, no migration);
+with nothing stored, USDT is on and INR off, so deploying changes nothing about
+how money comes in until an operator turns INR on. Run `db:migrate` then
+`db:secure` (RLS on the new tables).
+
+- **Admin → Settings → Deposit methods:** independent USDT and INR switches and
+  the INR amount presets (add / edit / remove / hide). Own validated, audited
+  action (`updateDepositOptionsAction`); the general settings save cannot
+  overwrite it. Switching a currency off refuses NEW requests on the server and
+  never touches existing records or open requests.
+- **Admin → INR payment methods** (`/admin/deposits/inr-methods`, `deposits`):
+  QR code, UPI ID, UPI ID + QR, bank transfer; any number of each; per-method
+  enable switch; never deleted. QR images go to the private S3 bucket under
+  `inr-qr/`. Requests snapshot the method they were made against.
+- **Customer Add funds → INR:** presets + custom amount (prefilled from an
+  investment's shortfall via `?amount=`), choose a method, see the QR / UPI ID
+  / bank details, then *I have made payment* (UTR + screenshot to S3 under
+  `inr-deposits/{userId}/`) or *I'll add later*. Leaving asks: stay, keep for
+  later, or cancel. Submitted requests show *Pending verification*; nothing is
+  credited.
+- **Admin → INR deposits** (`/admin/deposits/inr`): paged review queue with
+  customer, ₹ amount, quoted rate and USDT credit, method, UTR (flagged when
+  another request quotes the same UTR), screenshot (120-second signed link),
+  status. Approve credits once through the ledger; reject records a reason the
+  customer sees. Both audited and notified.
+- **Balances stay USDT.** An INR deposit is quoted at the admin USDT deposit
+  rate when created; the exact USDT credit (truncated to 6 decimals) and the
+  rate are stored on the request, and approval credits that figure. The ledger
+  row keeps the INR paid in `inr_amount`.
+- **Customer currency display (client decision):** INR-only when only INR
+  deposits are on; otherwise USDT with the INR equivalent beside it (this
+  reverses the 2026-10 "USDT only" display). Presentation only — the withdrawal
+  flow still quotes in USDT with the INR payout.
+- USDT deposit flow unchanged apart from: the server-side USDT switch on
+  `createDepositRequestAction`, an optional prefilled amount, and its leave
+  confirmation moved into the shared `LeaveGuard` with identical copy.
+
+---
+
 ## 2026-10-05 (Depth-based VIP commission, KYC photo outcomes, notifications, DOB, profile photo)
 
 Migration `0029`, additive (`kyc_submissions.photo_uploads`, nullable; the

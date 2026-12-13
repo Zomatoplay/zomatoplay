@@ -2,7 +2,7 @@
 
 import { useId, useState } from "react";
 
-import { formatUsdt } from "@/lib/currency";
+import { customerAmountUnit, formatAmount } from "@/lib/currency";
 import { cn } from "@/lib/utils";
 import type { EarningsPoint } from "@/types";
 
@@ -47,7 +47,7 @@ export function EarningsChart({
         <div className="min-w-0">
           <p className="text-xs font-medium text-muted-foreground">{readoutLabel}</p>
           <p className="tabular text-2xl font-semibold tracking-tight text-foreground">
-            {formatUsdt(readoutValue)}
+            {formatAmount(readoutValue)}
           </p>
         </div>
         {active ? (
@@ -79,7 +79,7 @@ export function EarningsChart({
               // Full-height hit area: the tap target is far larger than the bar.
               className="group flex h-full flex-1 cursor-pointer flex-col justify-end rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
               aria-pressed={isActive}
-              aria-label={`${point.label}: ${formatUsdt(point.value)}`}
+              aria-label={`${point.label}: ${formatAmount(point.value)}`}
             >
               <span
                 className={cn(
@@ -121,14 +121,14 @@ export function EarningsChart({
         <thead>
           <tr>
             <th scope="col">Period</th>
-            <th scope="col">Profit (USDT)</th>
+            <th scope="col">Profit ({customerAmountUnit()})</th>
           </tr>
         </thead>
         <tbody>
           {points.map((point) => (
             <tr key={point.label}>
               <th scope="row">{point.label}</th>
-              <td>{formatUsdt(point.value)}</td>
+              <td>{formatAmount(point.value)}</td>
             </tr>
           ))}
         </tbody>

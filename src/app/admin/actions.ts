@@ -12,6 +12,12 @@ import {
   setTicketStatus,
 } from "@/server/services/tickets-write.service";
 import { financeSettingsRefusal } from "@/lib/platform-finance";
+import {
+  depositOptionsRefusal,
+  resolveDepositOptions,
+  type DepositOptions,
+  type InrPaymentMethodInput,
+} from "@/lib/deposit-options";
 import { referralDepthRatesRefusal } from "@/lib/referral-rates";
 import { parseSupportEmail, parseTelegramUsername, telegramLabel } from "@/lib/support";
 import { maskIndianMobile, normalizeIndianMobile } from "@/lib/phone";
@@ -50,6 +56,17 @@ import {
   reopenDeposit,
 } from "@/server/services/deposits.service";
 import { setDepositAddress } from "@/server/services/deposit-settings.service";
+import {
+  approveInrDeposit,
+  findInrScreenshotKey,
+  rejectInrDeposit,
+  saveInrPaymentMethod,
+  setInrPaymentMethodEnabled,
+} from "@/server/services/inr-deposits.service";
+import {
+  createInrQrUploadTarget,
+  signInrImageRead,
+} from "@/server/storage/inr-deposit-store";
 import {
   previewPlanRate,
   savePlanRateTiers,
@@ -498,6 +515,138 @@ export async function setDepositAddressAction(input: {
     };
   } catch (error) {
     return failed(error, "The deposit address was not changed.");
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* INR deposits (CLAUDE.md §31)                                                */
+/* -------------------------------------------------------------------------- */
+
+function refreshInrDeposits() {
+  revalidate("/admin/deposits/inr", "/admin", "/wallet", "/wallet/deposit", "/wallet/transactions", "/");
+}
+
+/**
+ * Credits an INR deposit after the operator has seen the money arrive in the
+ * business account. `manage` over `deposits`. The amount credited is the one
+ * stored on the request when it was quoted — this action takes only an id and
+ * a note — and `approveInrDeposit` credits it once, however many times this
+ * is called.
+ */
+export async function approveInrDepositAction(input: {
+  requestId: string;
+  note?: string;
+}): Promise<AdminActionResult> {
+  return traceAction(
+    { name: "admin.deposit.inr.approve", actorType: "admin", pipeline: "deposit" },
+    async () => {
+      try {
+        const operator = await requirePermission("deposits");
+        const result = await approveInrDeposit(
+          { requestId: String(input?.requestId ?? ""), note: input?.note },
+          operator.actor,
+        );
+        refreshInrDeposits();
+        return { ok: true, message: `Approved. ${result.creditUsdt} USDT credited to the customer.` };
+      } catch (error) {
+        return failed(error, "The INR deposit was not approved.");
+      }
+    },
+  );
+}
+
+export async function rejectInrDepositAction(input: {
+  requestId: string;
+  reason: string;
+}): Promise<AdminActionResult> {
+  return traceAction(
+    { name: "admin.deposit.inr.reject", actorType: "admin", pipeline: "deposit" },
+    async () => {
+      try {
+        const operator = await requirePermission("deposits");
+        const reason = requireReason(input?.reason, "reject a deposit");
+        await rejectInrDeposit({ requestId: String(input?.requestId ?? ""), reason }, operator.actor);
+        refreshInrDeposits();
+        return { ok: true, message: "Rejected. Nothing was credited; the customer sees the reason." };
+      } catch (error) {
+        return failed(error, "The INR deposit was not rejected.");
+      }
+    },
+  );
+}
+
+/** A 120-second link to a payment screenshot, for a reviewer (`deposits: view`). */
+export async function signInrScreenshotAction(input: {
+  requestId: string;
+}): Promise<AdminActionResult & { url?: string }> {
+  try {
+    await requirePermission("deposits", "view");
+    const key = await findInrScreenshotKey(String(input?.requestId ?? ""));
+    if (!key) return { ok: false, message: "No screenshot was submitted with this deposit." };
+    return { ok: true, message: "Opening the screenshot.", url: await signInrImageRead(key) };
+  } catch (error) {
+    return failed(error, "The screenshot could not be opened.");
+  }
+}
+
+/** A 5-minute upload slot for a payment QR image (`deposits: manage`). */
+export async function createInrQrUploadAction(input: {
+  contentType: string;
+  byteSize: number;
+}): Promise<AdminActionResult & { upload?: { key: string; url: string; headers: Record<string, string> } }> {
+  try {
+    await requirePermission("deposits");
+    const upload = await createInrQrUploadTarget({
+      contentType: String(input?.contentType ?? ""),
+      byteSize: Number(input?.byteSize),
+    });
+    return { ok: true, message: "Upload ready.", upload };
+  } catch (error) {
+    return failed(error, "The QR image could not be uploaded.");
+  }
+}
+
+/**
+ * Adds or edits an INR payment method (`deposits: manage`, audited). The
+ * details are validated per type (`normaliseInrPaymentMethod`); a QR type
+ * needs an uploaded image. Editing a method never changes a request already
+ * made against it — those keep a copy of what the customer was shown.
+ */
+export async function saveInrPaymentMethodAction(input: {
+  id?: string | null;
+  method: InrPaymentMethodInput;
+  qrKey?: string | null;
+}): Promise<AdminActionResult> {
+  try {
+    const operator = await requirePermission("deposits");
+    await saveInrPaymentMethod(
+      { id: input?.id ?? null, method: input?.method, qrKey: input?.qrKey ?? null },
+      operator.actor,
+    );
+    revalidate("/admin/deposits/inr-methods", "/wallet/deposit", "/admin/audit-logs");
+    return { ok: true, message: input?.id ? "Payment method saved." : "Payment method added." };
+  } catch (error) {
+    return failed(error, "The payment method was not saved.");
+  }
+}
+
+export async function setInrPaymentMethodEnabledAction(input: {
+  id: string;
+  enabled: boolean;
+}): Promise<AdminActionResult> {
+  try {
+    const operator = await requirePermission("deposits");
+    await setInrPaymentMethodEnabled(
+      { id: String(input?.id ?? ""), enabled: input?.enabled === true },
+      operator.actor,
+    );
+    revalidate("/admin/deposits/inr-methods", "/wallet/deposit", "/admin/audit-logs");
+    return {
+      ok: true,
+      message: input?.enabled ? "Payment method enabled." : "Payment method disabled. Open requests keep their details.",
+    };
+  } catch (error) {
+    return failed(error, "The payment method was not changed.");
   }
 }
 
@@ -1570,7 +1719,10 @@ export async function updateSettingsAction(input: {
           platform: sql`${JSON.stringify(platform)}::jsonb || jsonb_strip_nulls(jsonb_build_object('supportTelegram', ${t.platformSettings.platform}->'supportTelegram'))`,
           currency: input.settings.currency,
           withdrawals: input.settings.withdrawals,
-          deposits: input.settings.deposits,
+          // `options` (the USDT/INR switches and INR presets) is written only
+          // by `updateDepositOptionsAction`; dropped from the client's copy and
+          // the stored value carried over, like `supportTelegram` above.
+          deposits: sql`${JSON.stringify(depositsWithoutOptions(input.settings.deposits))}::jsonb || jsonb_strip_nulls(jsonb_build_object('options', ${t.platformSettings.deposits}->'options'))`,
           investments: input.settings.investments,
           referrals: { ...input.settings.referrals, depthRatesPercent: depthRates },
           security: input.settings.security,
@@ -1658,6 +1810,77 @@ export async function updateSupportTelegramAction(input: {
     };
   } catch (error) {
     return failed(error, "The support setting was not saved.");
+  }
+}
+
+function depositsWithoutOptions(deposits: PlatformSettings["deposits"]) {
+  const copy = { ...deposits } as PlatformSettings["deposits"] & { options?: unknown };
+  delete copy.options;
+  return copy;
+}
+
+/**
+ * Turns USDT and INR deposits on or off and sets the INR amount presets.
+ *
+ * The one write path for `platform_settings.deposits.options`. Validated here
+ * whatever the form allowed (`depositOptionsRefusal`), stored exactly as
+ * validated, audited with the before and after, and the catalogue cache is
+ * dropped so the customer app reads it on the next request. Switching a
+ * currency off refuses NEW requests only — `createDepositRequestAction` and
+ * `createInrDepositRequest` read this fresh — and never touches a record.
+ */
+export async function updateDepositOptionsAction(input: {
+  options: DepositOptions;
+}): Promise<AdminActionResult> {
+  try {
+    const operator = await requirePermission("settings");
+    const refusal = depositOptionsRefusal(input?.options);
+    if (refusal) return { ok: false, message: refusal };
+    const options: DepositOptions = {
+      usdtEnabled: input.options.usdtEnabled,
+      inrEnabled: input.options.inrEnabled,
+      inrPresets: input.options.inrPresets.map((preset) => ({
+        amount: preset.amount,
+        visible: preset.visible,
+      })),
+    };
+
+    await mutate(operator.actor, async ({ tx, now, audit }) => {
+      const [existing] = await tx
+        .select({
+          id: t.platformSettings.id,
+          previous: sql<unknown>`${t.platformSettings.deposits}->'options'`,
+        })
+        .from(t.platformSettings)
+        .limit(1)
+        .for("update");
+      if (!existing) throw new Error("Platform settings have not been initialised.");
+
+      await tx
+        .update(t.platformSettings)
+        .set({
+          deposits: sql`jsonb_set(${t.platformSettings.deposits}, '{options}', ${JSON.stringify(options)}::jsonb)`,
+          updatedAt: now,
+          updatedBy: operator.name,
+        })
+        .where(eq(t.platformSettings.id, existing.id));
+
+      const before = resolveDepositOptions(existing.previous);
+      const describe = (value: DepositOptions) =>
+        `USDT ${value.usdtEnabled ? "on" : "off"}, INR ${value.inrEnabled ? "on" : "off"}, ` +
+        `INR amounts ${value.inrPresets.map((p) => `₹${p.amount}${p.visible ? "" : " (hidden)"}`).join(", ") || "none"}`;
+      audit({
+        action: "settings_updated",
+        target: { type: "settings", id: existing.id, label: "Deposit methods" },
+        details: `Deposit methods: ${describe(options)} (was ${describe(before)}).`,
+      });
+    });
+
+    revalidateCatalogue();
+    revalidate("/admin/settings", "/wallet/deposit", "/wallet", "/", "/plans");
+    return { ok: true, message: "Deposit methods saved." };
+  } catch (error) {
+    return failed(error, "The deposit methods were not saved.");
   }
 }
 

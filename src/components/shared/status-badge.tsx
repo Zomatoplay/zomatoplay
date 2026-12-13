@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
+import type { InrDepositStatus } from "@/lib/deposit-options";
 import type { AdminDepositStatus } from "@/types/admin";
 import type {
   DepositRequestStatus,
@@ -87,6 +88,20 @@ const depositRequestDescriptors: Record<DepositRequestStatus, Descriptor> = {
   cancelled: { label: "Cancelled", variant: "outline", icon: XCircle },
 };
 
+/**
+ * An INR deposit, reviewed by a person. "Pending verification" is the state
+ * after the customer submits a UTR and screenshot — a claim nobody has checked
+ * yet; "Credited" appears only after an operator approved it. Shared with the
+ * CRM's INR queue so both sides read the same words.
+ */
+export const inrDepositDescriptors: Record<InrDepositStatus, Descriptor> = {
+  awaiting_payment: { label: "Waiting for payment", variant: "warning", icon: Clock },
+  pending_verification: { label: "Pending verification", variant: "info", icon: Loader2 },
+  credited: { label: "Credited", variant: "positive", icon: CheckCircle2 },
+  rejected: { label: "Rejected", variant: "negative", icon: XCircle },
+  cancelled: { label: "Cancelled", variant: "outline", icon: XCircle },
+};
+
 const referralDescriptors: Record<ReferralStatus, Descriptor> = {
   active: { label: "Active", variant: "positive" },
   registered: { label: "Registered", variant: "info" },
@@ -100,7 +115,8 @@ export type StatusKind =
   | { kind: "kyc"; status: KycStatus }
   | { kind: "referral"; status: ReferralStatus }
   | { kind: "deposit"; status: AdminDepositStatus }
-  | { kind: "depositRequest"; status: DepositRequestStatus };
+  | { kind: "depositRequest"; status: DepositRequestStatus }
+  | { kind: "inrDeposit"; status: InrDepositStatus };
 
 function resolve(props: StatusKind): Descriptor {
   switch (props.kind) {
@@ -118,6 +134,8 @@ function resolve(props: StatusKind): Descriptor {
       return depositDescriptors[props.status];
     case "depositRequest":
       return depositRequestDescriptors[props.status];
+    case "inrDeposit":
+      return inrDepositDescriptors[props.status];
   }
 }
 

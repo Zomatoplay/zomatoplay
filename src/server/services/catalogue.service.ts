@@ -11,11 +11,18 @@ import type { DepositNetwork, Plan, VipLevel } from "@/types";
 import { resilientRead } from "../database";
 import { SUPPORT_EMAIL } from "@/constants/app";
 import { resolvePlatformFinance, type PlatformFinance } from "@/lib/platform-finance";
-import { setFxRates } from "@/lib/currency";
+import { setCustomerCurrencyMode, setFxRates } from "@/lib/currency";
+import {
+  customerCurrencyModeFor,
+  resolveDepositOptions,
+  type CustomerCurrencyMode,
+  type DepositOptions,
+} from "@/lib/deposit-options";
 import { resolveReferralDepthRates, type ReferralDepthRates } from "@/lib/referral-rates";
 import { parseSupportEmail, telegramSupportUrl } from "@/lib/support";
 
 import {
+  findDepositOptions,
   findFinanceSettings,
   findReferralDepthRates,
   findSupportEmail,
@@ -210,4 +217,32 @@ export async function applyPlatformRates(): Promise<PlatformFinance> {
     label: finance.rateLabel,
   });
   return finance;
+}
+
+/**
+ * Which deposit currencies are on and the INR amount presets, for display.
+ * Cached with the catalogue — one platform-wide setting — and cleared by
+ * `revalidateCatalogue()` when an operator saves it. Anything that decides
+ * whether a deposit may START reads `getDepositOptionsFresh` instead.
+ */
+export async function getDepositOptions(): Promise<DepositOptions> {
+  const stored = await cachedCatalogueRead("deposit-options", findDepositOptions, () => null);
+  return resolveDepositOptions(stored);
+}
+
+/** The same setting, uncached — the server actions' gate. */
+export async function getDepositOptionsFresh(): Promise<DepositOptions> {
+  if (!isDatabaseConfigured()) return resolveDepositOptions(null);
+  const stored = await resilientRead(() => findDepositOptions(getDb()));
+  return resolveDepositOptions(stored);
+}
+
+/**
+ * Makes the customer application's currency mode the one every amount
+ * rendered on the server uses (`@/lib/currency`), like `applyPlatformRates`.
+ */
+export async function applyCustomerCurrencyMode(): Promise<CustomerCurrencyMode> {
+  const mode = customerCurrencyModeFor(await getDepositOptions());
+  setCustomerCurrencyMode(mode);
+  return mode;
 }

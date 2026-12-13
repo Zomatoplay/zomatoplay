@@ -7,7 +7,7 @@ import { EmptyState } from "@/components/shared/empty-state";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { formatUsdt } from "@/lib/currency";
+import { formatAmount } from "@/lib/currency";
 import { initials, formatDate } from "@/utils/format";
 import type { CommissionEntry, Referral } from "@/types";
 
@@ -44,7 +44,7 @@ export function ReferralActivity({
                       {referral.name}
                     </p>
                     <p className="tabular shrink-0 text-sm font-semibold text-positive">
-                      {formatUsdt(referral.earnedFromReferral, {
+                      {formatAmount(referral.earnedFromReferral, {
                         withSymbol: false,
                       })}
                     </p>
@@ -83,7 +83,7 @@ export function ReferralActivity({
                       {entry.referralName}
                     </p>
                     <p className="tabular shrink-0 text-sm font-semibold text-positive">
-                      {formatUsdt(entry.amount, { signed: true, withSymbol: false })}
+                      {formatAmount(entry.amount, { signed: true, withSymbol: false })}
                     </p>
                   </div>
                   <div className="mt-0.5 flex items-start justify-between gap-3">

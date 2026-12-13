@@ -3,7 +3,10 @@ import { AdminDataProvider } from "@/lib/admin-store";
 import {
   getPlatformSettings,
 } from "@/server/services/admin.service";
-import { getSupportTelegramUrl } from "@/server/services/catalogue.service";
+import {
+  getDepositOptionsFresh,
+  getSupportTelegramUrl,
+} from "@/server/services/catalogue.service";
 
 export const metadata = { title: "Settings" };
 
@@ -16,14 +19,16 @@ export const metadata = { title: "Settings" };
  * nobody else's.
  */
 export default async function Page() {
-  const [settings, supportTelegramUrl] = await Promise.all([
+  const [settings, supportTelegramUrl, depositOptions] = await Promise.all([
     getPlatformSettings(),
     getSupportTelegramUrl(),
+    // Uncached: the operator editing the switches sees what is stored now.
+    getDepositOptionsFresh(),
   ]);
 
   return (
     <AdminDataProvider data={{ settings }}>
-      <SettingsView supportTelegramUrl={supportTelegramUrl} />
+      <SettingsView supportTelegramUrl={supportTelegramUrl} depositOptions={depositOptions} />
     </AdminDataProvider>
   );
 }
